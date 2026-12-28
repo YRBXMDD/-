@@ -1,0 +1,136 @@
+package com.zhiyue.library.service;
+
+import com.zhiyue.library.common.BusinessException;
+import com.zhiyue.library.common.PageResult;
+import com.zhiyue.library.common.PageUtils;
+import com.zhiyue.library.dto.UserSaveRequest;
+import com.zhiyue.library.entity.User;
+import com.zhiyue.library.mapper.BorrowMapper;
+import com.zhiyue.library.mapper.UserMapper;
+import com.zhiyue.library.util.UserContext;
+import com.zhiyue.library.util.Valid;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 用户管理（管理员）
+ */
+@Service
+public class UserService {
+
+    private static final Set<String> ROLES = Set.of("ADMIN", "READER");
+
+    private final UserMapper userMapper;
+    private final BorrowMapper borrowMapper;
+    private final PasswordEncoder passwordEncoder;
+
+    public UserService(UserMapper userMapper, BorrowMapper borrowMapper, PasswordEncoder passwordEncoder) {
+        this.userMapper = userMapper;
+        this.borrowMapper = borrowMapper;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    public PageResult<User> page(String keyword, String role, Integer status, Integer page, Integer size) {
+        int p = PageUtils.page(page);
+        int s = PageUtils.size(size);
+        String kw = keyword == null ? null : keyword.trim();
+        String r = role == null || role.isBlank() ? null : role;
+        long total = userMapper.countPage(kw, r, status);
+        List<User> list = total == 0 ? List.of()
+                : userMapper.findPage(kw, r, status, PageUtils.offset(p, s), s);
+        list.forEach(u -> u.setPassword(null));
+        return PageResult.of(total, p, s, list);
+    }
+
+    public User create(UserSaveRequest req) {
+        String username = Valid.username(req.getUsername());
+        String password = Valid.password(req.getPassword());
+        String realName = Valid.requireText(req.getRealName(), "姓名", 2, 20);
+        String phone = Valid.optionalPhone(req.getPhone());
+        String email = Valid.optionalEmail(req.getEmail());
+        String role = normalizeRole(req.getRole());
+        Integer status = req.getStatus() == null ? 1 : (req.getStatus() == 0 ? 0 : 1);
+
+        if (userMapper.findByUsername(username) != null) {
+            throw new BusinessException("用户名已存在");
+        }
+        User user = new User();
+        user.setUsername(username);
+        user.setPassword(passwordEncoder.encode(password));
+        user.setRealName(realName);
+        user.setPhone(phone);
+        user.setEmail(email);
+        user.setRole(role);
+        user.setStatus(status);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("用户名已存在");
+        }
+        return userMapper.findById(user.getId());
+    }
+
+    public User update(Long id, UserSaveRequest req) {
+        User existing = userMapper.findById(id);
+        if (existing == null) {
+            throw new BusinessException(404, "用户不存在");
+        }
+        String realName = Valid.requireText(req.getRealName(), "姓名", 2, 20);
+        String phone = Valid.optionalPhone(req.getPhone());
+        String email = Valid.optionalEmail(req.getEmail());
+        String role = req.getRole() == null ? existing.getRole() : normalizeRole(req.getRole());
+        Integer status = req.getStatus() == null ? existing.getStatus() : (req.getStatus() == 0 ? 0 : 1);
+
+        if (id.equals(UserContext.userId())) {
+            if (!existing.getRole().equals(role)) {
+                throw new BusinessException("不能修改当前登录账号的角色");
+            }
+            if (!existing.getStatus().equals(status)) {
+                throw new BusinessException("不能禁用当前登录账号");
+            }
+        }
+
+        existing.setRealName(realName);
+        existing.setPhone(phone);
+        existing.setEmail(email);
+        existing.setRole(role);
+        existing.setStatus(status);
+        userMapper.update(existing);
+        return userMapper.findById(id);
+    }
+
+    public void delete(Long id) {
+        User existing = userMapper.findById(id);
+        if (existing == null) {
+            throw new BusinessException(404, "用户不存在");
+        }
+        if (id.equals(UserContext.userId())) {
+            throw new BusinessException("不能删除当前登录账号");
+        }
+        if (borrowMapper.countByUser(id) > 0) {
+            throw new BusinessException("该用户存在借阅记录，无法删除，建议改为禁用账号");
+        }
+        userMapper.deleteById(id);
+    }
+
+    public void resetPassword(Long id, String newPassword) {
+        User existing = userMapper.findById(id);
+        if (existing == null) {
+            throw new BusinessException(404, "用户不存在");
+        }
+        String pwd = Valid.password(newPassword);
+        userMapper.updatePassword(id, passwordEncoder.encode(pwd));
+    }
+
+    private String normalizeRole(String role) {
+        String r = role == null ? "READER" : role.trim().toUpperCase();
+        if (!ROLES.contains(r)) {
+            throw new BusinessException("角色只能为 ADMIN 或 READER");
+        }
+        return r;
+    }
+}

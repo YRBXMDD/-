@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.CategoryMapper">
+
+    <sql id="cols">
+        c.id, c.name, c.code, c.description, c.sort_order, c.created_at, c.updated_at,
+        (SELECT COUNT(*) FROM book b WHERE b.category_id = c.id) AS book_count
+    </sql>
+
+    <select id="findAll" resultType="Category">
+        SELECT <include refid="cols"/>
+        FROM book_category c
+        ORDER BY c.sort_order ASC, c.id ASC
+    </select>
+
+    <select id="findById" resultType="Category">
+        SELECT <include refid="cols"/> FROM book_category c WHERE c.id = #{id}
+    </select>
+
+    <select id="findByName" resultType="Category">
+        SELECT <include refid="cols"/> FROM book_category c WHERE c.name = #{name}
+    </select>
+
+    <select id="findByCode" resultType="Category">
+        SELECT <include refid="cols"/> FROM book_category c WHERE c.code = #{code}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO book_category (name, code, description, sort_order, created_at, updated_at)
+        VALUES (#{name}, #{code}, #{description}, #{sortOrder}, NOW(), NOW())
+    </insert>
+
+    <update id="update">
+        UPDATE book_category
+        SET name = #{name},
+            code = #{code},
+            description = #{description},
+            sort_order = #{sortOrder},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM book_category WHERE id = #{id}
+    </delete>
+</mapper>

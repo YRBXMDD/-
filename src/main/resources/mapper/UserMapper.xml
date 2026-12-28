@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.UserMapper">
+
+    <sql id="cols">
+        id, username, password, real_name, phone, email, role, status, avatar, created_at, updated_at
+    </sql>
+
+    <sql id="pageWhere">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (username LIKE CONCAT('%', #{keyword}, '%')
+                     OR real_name LIKE CONCAT('%', #{keyword}, '%')
+                     OR phone LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="role != null and role != ''">
+                AND role = #{role}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+        </where>
+    </sql>
+
+    <select id="findByUsername" resultType="User">
+        SELECT <include refid="cols"/> FROM sys_user WHERE username = #{username}
+    </select>
+
+    <select id="findById" resultType="User">
+        SELECT <include refid="cols"/> FROM sys_user WHERE id = #{id}
+    </select>
+
+    <select id="findPage" resultType="User">
+        SELECT <include refid="cols"/>
+        FROM sys_user
+        <include refid="pageWhere"/>
+        ORDER BY id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*) FROM sys_user
+        <include refid="pageWhere"/>
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_user (username, password, real_name, phone, email, role, status, avatar, created_at, updated_at)
+        VALUES (#{username}, #{password}, #{realName}, #{phone}, #{email}, #{role}, #{status}, #{avatar}, NOW(), NOW())
+    </insert>
+
+    <update id="update">
+        UPDATE sys_user
+        <set>
+            <if test="realName != null">real_name = #{realName},</if>
+            <if test="phone != null">phone = #{phone},</if>
+            <if test="email != null">email = #{email},</if>
+            <if test="role != null">role = #{role},</if>
+            <if test="status != null">status = #{status},</if>
+            updated_at = NOW()
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateProfile">
+        UPDATE sys_user
+        SET real_name = #{realName}, phone = #{phone}, email = #{email}, updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE sys_user SET password = #{password}, updated_at = NOW() WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM sys_user WHERE id = #{id}
+    </delete>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(*) FROM sys_user
+    </select>
+</mapper>

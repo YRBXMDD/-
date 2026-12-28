@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.LogMapper">
+
+    <sql id="pageWhere">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (username LIKE CONCAT('%', #{keyword}, '%')
+                     OR module LIKE CONCAT('%', #{keyword}, '%')
+                     OR action LIKE CONCAT('%', #{keyword}, '%')
+                     OR request_uri LIKE CONCAT('%', #{keyword}, '%')
+                     OR ip LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="success != null">
+                AND success = #{success}
+            </if>
+            <if test="dateFrom != null">
+                AND created_at &gt;= #{dateFrom}
+            </if>
+            <if test="dateTo != null">
+                AND created_at &lt; DATE_ADD(#{dateTo}, INTERVAL 1 DAY)
+            </if>
+        </where>
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_log (user_id, username, module, action, method, request_uri, http_method,
+                             params, ip, duration_ms, success, error_msg, created_at)
+        VALUES (#{userId}, #{username}, #{module}, #{action}, #{method}, #{requestUri}, #{httpMethod},
+                #{params}, #{ip}, #{durationMs}, #{success}, #{errorMsg}, NOW())
+    </insert>
+
+    <select id="findPage" resultType="SysLog">
+        SELECT id, user_id, username, module, action, method, request_uri, http_method,
+               params, ip, duration_ms, success, error_msg, created_at
+        FROM sys_log
+        <include refid="pageWhere"/>
+        ORDER BY id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*) FROM sys_log
+        <include refid="pageWhere"/>
+    </select>
+</mapper>

@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.BookMapper">
+
+    <sql id="bookCols">
+        b.id, b.isbn, b.title, b.author, b.publisher, b.publish_date, b.category_id,
+        c.name AS category_name, b.price, b.total_stock, b.available_stock, b.cover_url,
+        b.description, b.status, b.borrow_count, b.created_at, b.updated_at
+    </sql>
+
+    <sql id="pageWhere">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (b.title LIKE CONCAT('%', #{keyword}, '%')
+                     OR b.author LIKE CONCAT('%', #{keyword}, '%')
+                     OR b.isbn LIKE CONCAT('%', #{keyword}, '%')
+                     OR b.publisher LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="categoryId != null">
+                AND b.category_id = #{categoryId}
+            </if>
+            <if test="status != null and status != ''">
+                AND b.status = #{status}
+            </if>
+            <if test="availableOnly != null and availableOnly">
+                AND b.available_stock &gt; 0 AND b.status = 'ON_SHELF'
+            </if>
+        </where>
+    </sql>
+
+    <select id="findPage" resultType="Book">
+        SELECT <include refid="bookCols"/>
+        FROM book b
+        LEFT JOIN book_category c ON b.category_id = c.id
+        <include refid="pageWhere"/>
+        ORDER BY
+        <choose>
+            <when test="sort == 'hot'">b.borrow_count DESC, b.id DESC</when>
+            <when test="sort == 'title'">b.title ASC, b.id ASC</when>
+            <when test="sort == 'stock'">b.available_stock DESC, b.id DESC</when>
+            <otherwise>b.created_at DESC, b.id DESC</otherwise>
+        </choose>
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        FROM book b
+        <include refid="pageWhere"/>
+    </select>
+
+    <select id="findById" resultType="Book">
+        SELECT <include refid="bookCols"/>
+        FROM book b
+        LEFT JOIN book_category c ON b.category_id = c.id
+        WHERE b.id = #{id}
+    </select>
+
+    <select id="findByIsbn" resultType="Book">
+        SELECT <include refid="bookCols"/>
+        FROM book b
+        LEFT JOIN book_category c ON b.category_id = c.id
+        WHERE b.isbn = #{isbn}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO book (isbn, title, author, publisher, publish_date, category_id, price,
+                          total_stock, available_stock, cover_url, description, status, borrow_count,
+                          created_at, updated_at)
+        VALUES (#{isbn}, #{title}, #{author}, #{publisher}, #{publishDate}, #{categoryId}, #{price},
+                #{totalStock}, #{availableStock}, #{coverUrl}, #{description}, #{status}, 0, NOW(), NOW())
+    </insert>
+
+    <update id="update">
+        UPDATE book
+        SET isbn = #{isbn},
+            title = #{title},
+            author = #{author},
+            publisher = #{publisher},
+            publish_date = #{publishDate},
+            category_id = #{categoryId},
+            price = #{price},
+            total_stock = #{totalStock},
+            available_stock = #{availableStock},
+            cover_url = #{coverUrl},
+            description = #{description},
+            status = #{status},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM book WHERE id = #{id}
+    </delete>
+
+    <update id="decreaseAvailable">
+        UPDATE book
+        SET available_stock = available_stock - 1,
+            borrow_count = borrow_count + 1,
+            updated_at = NOW()
+        WHERE id = #{id} AND available_stock &gt; 0 AND status = 'ON_SHELF'
+    </update>
+
+    <update id="increaseAvailable">
+        UPDATE book
+        SET available_stock = available_stock + 1,
+            updated_at = NOW()
+        WHERE id = #{id} AND available_stock &lt; total_stock
+    </update>
+
+    <select id="findHot" resultType="Book">
+        SELECT <include refid="bookCols"/>
+        FROM book b
+        LEFT JOIN book_category c ON b.category_id = c.id
+        WHERE b.status = 'ON_SHELF'
+        ORDER BY b.borrow_count DESC, b.available_stock DESC, b.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countByCategory" resultType="map">
+        SELECT c.name AS name, COUNT(b.id) AS value
+        FROM book_category c
+        LEFT JOIN book b ON b.category_id = c.id
+        GROUP BY c.id, c.name, c.sort_order
+        ORDER BY c.sort_order ASC, c.id ASC
+    </select>
+
+    <select id="countByCategoryId" resultType="long">
+        SELECT COUNT(*) FROM book WHERE category_id = #{categoryId}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(*) FROM book
+    </select>
+
+    <select id="sumTotalStock" resultType="long">
+        SELECT COALESCE(SUM(total_stock), 0) FROM book
+    </select>
+
+    <select id="sumAvailableStock" resultType="long">
+        SELECT COALESCE(SUM(available_stock), 0) FROM book
+    </select>
+</mapper>

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.BorrowMapper">
+
+    <sql id="recordCols">
+        r.id, r.user_id, r.book_id, r.borrow_date, r.due_date, r.return_date, r.status,
+        r.renew_count, r.fine, r.remark, r.created_at, r.updated_at,
+        u.username AS username, u.real_name AS real_name,
+        b.title AS book_title, b.isbn AS book_isbn, b.author AS book_author, b.cover_url AS book_cover
+    </sql>
+
+    <sql id="pageFrom">
+        FROM borrow_record r
+        JOIN sys_user u ON r.user_id = u.id
+        JOIN book b ON r.book_id = b.id
+    </sql>
+
+    <sql id="pageWhere">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (b.title LIKE CONCAT('%', #{keyword}, '%')
+                     OR b.isbn LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.username LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.real_name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="status != null and status != ''">
+                AND r.status = #{status}
+            </if>
+            <if test="userId != null">
+                AND r.user_id = #{userId}
+            </if>
+        </where>
+    </sql>
+
+    <select id="findById" resultType="BorrowRecord">
+        SELECT <include refid="recordCols"/>
+        <include refid="pageFrom"/>
+        WHERE r.id = #{id}
+    </select>
+
+    <select id="findPage" resultType="BorrowRecord">
+        SELECT <include refid="recordCols"/>
+        <include refid="pageFrom"/>
+        <include refid="pageWhere"/>
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="pageFrom"/>
+        <include refid="pageWhere"/>
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO borrow_record (user_id, book_id, borrow_date, due_date, return_date, status,
+                                   renew_count, fine, remark, created_at, updated_at)
+        VALUES (#{userId}, #{bookId}, #{borrowDate}, #{dueDate}, NULL, #{status},
+                #{renewCount}, #{fine}, #{remark}, NOW(), NOW())
+    </insert>
+
+    <update id="markReturned">
+        UPDATE borrow_record
+        SET status = 'RETURNED',
+            return_date = #{returnDate},
+            fine = #{fine},
+            remark = COALESCE(#{remark}, remark),
+            updated_at = NOW()
+        WHERE id = #{id} AND status IN ('BORROWED', 'OVERDUE')
+    </update>
+
+    <update id="renew">
+        UPDATE borrow_record
+        SET due_date = #{dueDate},
+            renew_count = renew_count + 1,
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <update id="markOverdue">
+        UPDATE borrow_record
+        SET status = 'OVERDUE', updated_at = NOW()
+        WHERE status = 'BORROWED' AND due_date &lt; #{today}
+    </update>
+
+    <select id="countActiveByUser" resultType="long">
+        SELECT COUNT(*) FROM borrow_record
+        WHERE user_id = #{userId} AND status IN ('BORROWED', 'OVERDUE')
+    </select>
+
+    <select id="countActiveByUserAndBook" resultType="long">
+        SELECT COUNT(*) FROM borrow_record
+        WHERE user_id = #{userId} AND book_id = #{bookId} AND status IN ('BORROWED', 'OVERDUE')
+    </select>
+
+    <select id="countActiveByBook" resultType="long">
+        SELECT COUNT(*) FROM borrow_record
+        WHERE book_id = #{bookId} AND status IN ('BORROWED', 'OVERDUE')
+    </select>
+
+    <select id="countByBook" resultType="long">
+        SELECT COUNT(*) FROM borrow_record WHERE book_id = #{bookId}
+    </select>
+
+    <select id="countByUser" resultType="long">
+        SELECT COUNT(*) FROM borrow_record WHERE user_id = #{userId}
+    </select>
+
+    <select id="countByUserAndStatus" resultType="long">
+        SELECT COUNT(*) FROM borrow_record WHERE user_id = #{userId} AND status = #{status}
+    </select>
+
+    <select id="countByStatus" resultType="long">
+        SELECT COUNT(*) FROM borrow_record WHERE status = #{status}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(*) FROM borrow_record
+    </select>
+
+    <select id="countTodayBorrows" resultType="long">
+        SELECT COUNT(*) FROM borrow_record WHERE borrow_date = #{today}
+    </select>
+
+    <select id="monthlyBorrowStats" resultType="map">
+        SELECT DATE_FORMAT(borrow_date, '%Y-%m') AS month, COUNT(*) AS cnt
+        FROM borrow_record
+        WHERE borrow_date &gt;= #{start}
+        GROUP BY DATE_FORMAT(borrow_date, '%Y-%m')
+        ORDER BY month ASC
+    </select>
+
+    <select id="monthlyReturnStats" resultType="map">
+        SELECT DATE_FORMAT(return_date, '%Y-%m') AS month, COUNT(*) AS cnt
+        FROM borrow_record
+        WHERE return_date IS NOT NULL AND return_date &gt;= #{start}
+        GROUP BY DATE_FORMAT(return_date, '%Y-%m')
+        ORDER BY month ASC
+    </select>
+</mapper>
