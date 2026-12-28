@@ -1,0 +1,174 @@
+# 知阅 · 图书借阅管理系统
+
+> 基于 **SSM（Spring + Spring MVC + MyBatis）** 的图书借阅 Web 应用，采用 MVC 分层与前后端分离设计，覆盖用户认证、馆藏管理、借阅全流程、文件上传、AOP 操作审计、Redis 缓存与数据可视化看板。
+
+- **课程**：软件体系结构与架构技术实训（2026—2027 学年第一学期）
+- **班级**：24 计算机应用工程（本）2 班
+- **作者**：余融斌（24103245）
+- **指导教师**：李小通
+
+![数据看板](docs/screenshots/02-dashboard-admin.png)
+
+---
+
+## 一、功能概览
+
+| 模块 | 主要功能 | 角色 |
+|---|---|---|
+| 认证与个人中心 | 注册、登录（BCrypt 密码加密）、退出、会话校验、修改资料、修改密码 | 全部 |
+| 图书管理 | 多条件查询（关键词 / 分类 / 状态 / 仅看可借 / 排序）+ 分页、详情、新增、编辑、下架、删除、封面上传 | 读者查询 / 管理员维护 |
+| 图书分类 | 分类列表与图书数量统计、卡片式浏览、新增、编辑、删除（含图书时禁止删除） | 读者浏览 / 管理员维护 |
+| 借阅管理 | 借书、续借、归还、我的借阅、全部借阅记录（管理员）、逾期自动标记、逾期罚金计算 | 读者 / 管理员 |
+| 用户管理 | 用户分页与筛选、新增、编辑、启用 / 禁用、重置密码、删除（有借阅记录时禁止） | 管理员 |
+| 系统监控 | Spring AOP 全流程操作日志：操作人、模块、动作、参数（密码脱敏）、IP、耗时、结果、异常；日志查询与详情 | 管理员 |
+| 数据看板 | 馆藏 / 用户 / 借阅 / 逾期指标、分类分布环形图、近 6 个月借还趋势柱状图、热门图书 TOP5、最近借阅动态 | 全部 |
+| 技术亮点 | Redis 缓存、RBAC 角色权限、数据可视化大屏、AOP 日志审计、声明式事务、上传安全校验 | — |
+
+### 评分点对照
+
+| 考核要求 | 实现说明 |
+|---|---|
+| SSM + MVC 分层 + 前后端分离（5 分） | Spring 6.2.19 / Spring MVC / MyBatis 3.5.19；Controller → Service → Mapper 三层；前端为独立静态 SPA，通过 REST JSON 接口交互，无服务端渲染 |
+| 注册 / 登录（密码加密）/ 退出（5 分） | `POST /api/auth/register`、`/login`、`/logout`；BCrypt 加盐哈希存储；会话 Cookie + 拦截器校验 |
+| 完整 CRUD（5 分） | 图书、分类、用户均支持新增 / 查询 / 修改 / 删除，含业务约束校验 |
+| 多条件查询 + 分页（5 分） | MyBatis 动态 SQL `<where>/<if>/<choose>` + `LIMIT` 分页；图书 / 借阅 / 用户 / 日志均支持组合筛选 |
+| 文件 / 图片上传（5 分） | 管理员上传图书封面，限制 5MB、扩展名白名单、Content-Type 与文件头魔数校验，按年月分目录存储，返回可访问 URL |
+| AOP 系统监控（5 分） | `@LogOperation` + `OperationLogAspect` 环绕通知记录全部 Controller 调用，密码字段脱敏，写入 `sys_log` 表并提供查询页面 |
+| 完整业务流程（20 分） | 借书 → 续借 → 归还 / 逾期：库存原子扣减、借阅上限（5 册）、重复借阅校验、30 天借期、1 次续借 +15 天、逾期 ¥0.50/天，事务保证一致性 |
+| 数据库设计（5 分） | 5 张表：`sys_user`、`book_category`、`book`、`borrow_record`、`sys_log`；`book→book_category`、`borrow_record→sys_user/book` 外键关联 |
+| 文档规范（15 分） | `docs/01` 系统介绍与功能清单、`docs/02` 数据库设计文档（含 ER 图）、`docs/03` API 接口文档 |
+| 演示视频（10 分） | `docs/05-演示视频脚本.md` 提供 5~6 分钟逐段讲解脚本与录制要点 |
+| 技术亮点（10 分） | ① Redis 缓存（图书列表/详情/分类/看板，变更自动失效）；② RBAC 角色权限（`@RequireRole` + 拦截器）；③ 数据可视化看板；④ AOP 全链路日志；另含事务、上传魔数校验等 |
+
+---
+
+## 二、技术栈
+
+| 类别 | 选型 | 版本 |
+|---|---|---|
+| JDK | Amazon Corretto / OpenJDK（编译目标 17） | 17+（实测 23.0.2） |
+| 构建 | Maven（war 打包） | 3.9.8 |
+| IoC / AOP / 事务 | Spring Framework | 6.2.19 |
+| Web 层 | Spring MVC（Jakarta Servlet） | 6.2.19 |
+| 持久层 | MyBatis + mybatis-spring | 3.5.19 / 3.0.5 |
+| 数据库 | MySQL | 8.0.41 |
+| 连接池 | HikariCP | 5.1.0 |
+| 缓存 | Redis + Lettuce | 6.3.2.RELEASE |
+| 密码加密 | spring-security-crypto（BCrypt） | 6.3.4 |
+| JSON | Jackson | 2.18.4 |
+| 日志 | SLF4J + Logback | 2.0.17 / 1.5.18 |
+| 容器 | Apache Tomcat（Jakarta EE 10） | 10.1.63 |
+| 前端 | 原生 HTML5 + CSS3 + ES6（单页应用，无外部 CDN 依赖） | — |
+
+> 注意：项目使用 Jakarta Servlet 6.0 API，需部署到 **Tomcat 10.1+**，不能使用 Tomcat 8/9（javax.servlet）。
+
+---
+
+## 三、项目结构
+
+```text
+library-ssm/
+├── pom.xml                              Maven 配置（war 打包、-parameters 编译参数）
+├── README.md
+├── sql/
+│   ├── 01_schema.sql                    建库建表脚本（5 张表）
+│   ├── 02_data.sql                      初始化测试数据
+│   └── init.sql                         一键导入（schema + data）
+├── docs/                                提交文档与界面截图
+│   ├── 01-系统介绍与功能清单.md
+│   ├── 02-数据库设计文档.md
+│   ├── 03-API接口文档.md
+│   ├── 04-部署运行说明.md
+│   ├── 05-演示视频脚本.md
+│   ├── 06-测试报告.md
+│   └── screenshots/                     系统实际运行截图（Edge 自动化截取）
+├── scripts/
+│   ├── e2e_test.py                      接口全流程自动化测试（95 项断言）
+│   └── ui_test.js                       前端界面自动化测试（Playwright + Edge，29 项）
+└── src/main/
+    ├── java/com/zhiyue/library/
+    │   ├── annotation/                  @RequireRole、@LogOperation
+    │   ├── aspect/OperationLogAspect.java   AOP 操作日志切面
+    │   ├── common/                      Result、PageResult、异常处理、分页工具
+    │   ├── config/                      AppConfig（根容器）、WebConfig（MVC）、ServletConfig
+    │   ├── controller/                  Auth / User / Category / Book / Borrow / Upload / Log / Dashboard
+    │   ├── dto/                         请求体对象
+    │   ├── entity/                      User、Category、Book、BorrowRecord、SysLog
+    │   ├── interceptor/AuthInterceptor.java 登录 + 角色权限拦截器
+    │   ├── mapper/                      MyBatis Mapper 接口
+    │   ├── service/                     Auth / User / Category / Book / Borrow / Upload / Log / Dashboard / Cache
+    │   └── util/                        UserContext、参数校验
+    ├── resources/
+    │   ├── application.properties       数据源、Redis、上传、借阅规则配置
+    │   ├── logback.xml                  控制台 + 滚动文件日志
+    │   └── mapper/*.xml                 5 个 MyBatis 映射文件
+    └── webapp/
+        ├── index.html                   单页应用入口
+        └── assets/
+            ├── css/app.css              全部样式（含响应式）
+            └── js/api.js / app.js / views.js
+```
+
+---
+
+## 四、快速开始
+
+详细步骤见 [`docs/04-部署运行说明.md`](docs/04-部署运行说明.md)，核心步骤如下：
+
+```bash
+# 1. 初始化数据库（MySQL 8，root/root）
+mysql -h127.0.0.1 -uroot -proot --default-character-set=utf8mb4 < sql/init.sql
+
+# 2. 启动 Redis（默认 127.0.0.1:6379，无密码；如未启动系统仍可降级运行）
+redis-server --port 6379
+
+# 3. 按需修改 src/main/resources/application.properties（数据库、Redis、上传目录）
+
+# 4. 构建 war
+mvn clean package -DskipTests
+
+# 5. 部署到 Tomcat 10.1+（war 改名为 ROOT.war 时访问根路径；不改名则访问 /library/）
+cp target/library.war $CATALINA_HOME/webapps/ROOT.war
+$CATALINA_HOME/bin/startup.sh      # Windows: startup.bat
+
+# 6. 浏览器访问 http://127.0.0.1:8080/
+```
+
+### 演示账号
+
+| 角色 | 用户名 | 密码 | 说明 |
+|---|---|---|---|
+| 管理员 | `admin` | `admin123` | 余融斌（可管理图书、分类、用户、借阅、日志） |
+| 读者 | `reader` | `123456` | 林小阅（有在借 / 逾期 / 历史记录，便于演示） |
+| 读者 | `chenxi` | `123456` | 陈曦（有多条借阅记录） |
+| 读者 | `zhouyu` | `123456` | 周予（已禁用，演示禁用账号无法登录） |
+
+---
+
+## 五、自动化测试
+
+服务启动后可运行：
+
+```bash
+# 接口全流程测试（仅依赖 Python 标准库）
+python scripts/e2e_test.py http://127.0.0.1:8080
+
+# 界面自动化测试（可选，需要 playwright-core 与本机 Edge/Chrome）
+npm install playwright-core
+node scripts/ui_test.js docs/screenshots
+```
+
+最近一次测试结果：**接口测试 95 / 95 通过；界面测试 29 / 29 通过**，详情见 [`docs/06-测试报告.md`](docs/06-测试报告.md)。
+
+---
+
+## 六、提交文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/01-系统介绍与功能清单.md`](docs/01-系统介绍与功能清单.md) | 开发背景、解决问题、角色、业务流程、功能清单、架构与技术亮点 |
+| [`docs/02-数据库设计文档.md`](docs/02-数据库设计文档.md) | ER 图、5 张表结构、外键与索引、范式说明、初始化数据 |
+| [`docs/03-API接口文档.md`](docs/03-API接口文档.md) | 29 个 REST 接口的地址、权限、参数、响应示例与错误码 |
+| [`docs/04-部署运行说明.md`](docs/04-部署运行说明.md) | 环境要求、部署步骤、目录说明、常见问题排查 |
+| [`docs/05-演示视频脚本.md`](docs/05-演示视频脚本.md) | 5~6 分钟演示视频的逐段时间轴、口播文案与录制建议 |
+| [`docs/06-测试报告.md`](docs/06-测试报告.md) | 测试范围、用例统计、缺陷记录、结果截图 |
