@@ -10,6 +10,9 @@ public interface LogMapper {
 
     int insert(SysLog log);
 
+    /** 删除早于指定日期的历史日志（用于定期归档清理） */
+    int deleteBefore(@Param("cutoff") LocalDate cutoff);
+
     List<SysLog> findPage(@Param("keyword") String keyword,
                           @Param("success") Integer success,
                           @Param("dateFrom") LocalDate dateFrom,

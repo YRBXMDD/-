@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
-    <property name="LOG_HOME" value="D:/library-logs"/>
+    <!-- 日志目录可通过环境变量 LOG_DIR 或 JVM 参数 -DLOG_DIR=... 覆盖，默认 D:/library-logs -->
+    <property name="LOG_HOME" value="${LOG_DIR:-D:/library-logs}"/>
     <property name="PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
 
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">

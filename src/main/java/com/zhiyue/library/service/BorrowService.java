@@ -8,6 +8,7 @@ import com.zhiyue.library.entity.BorrowRecord;
 import com.zhiyue.library.entity.User;
 import com.zhiyue.library.mapper.BookMapper;
 import com.zhiyue.library.mapper.BorrowMapper;
+import com.zhiyue.library.mapper.UserMapper;
 import com.zhiyue.library.util.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,7 @@ public class BorrowService {
 
     private final BorrowMapper borrowMapper;
     private final BookMapper bookMapper;
+    private final UserMapper userMapper;
     private final CacheService cacheService;
 
     @Value("${app.borrow.max-count:5}")
@@ -48,9 +50,11 @@ public class BorrowService {
     @Value("${app.borrow.fine-per-day:0.50}")
     private BigDecimal finePerDay;
 
-    public BorrowService(BorrowMapper borrowMapper, BookMapper bookMapper, CacheService cacheService) {
+    public BorrowService(BorrowMapper borrowMapper, BookMapper bookMapper, UserMapper userMapper,
+                         CacheService cacheService) {
         this.borrowMapper = borrowMapper;
         this.bookMapper = bookMapper;
+        this.userMapper = userMapper;
         this.cacheService = cacheService;
     }
 
@@ -60,6 +64,11 @@ public class BorrowService {
     @Transactional(rollbackFor = Exception.class)
     public BorrowRecord borrow(Long bookId) {
         User user = requireLogin();
+        // 锁定当前用户行：同一用户的并发借阅请求将串行执行，避免并发下突破上限或重复借阅
+        User locked = userMapper.findByIdForUpdate(user.getId());
+        if (locked == null || locked.getStatus() == null || locked.getStatus() != 1) {
+            throw new BusinessException(401, "账号不存在或已被禁用，请重新登录");
+        }
         if (bookId == null) {
             throw new BusinessException("请选择要借阅的图书");
         }
@@ -156,7 +165,10 @@ public class BorrowService {
         if (LocalDate.now().isAfter(record.getDueDate())) {
             throw new BusinessException("图书已逾期，无法续借，请先归还");
         }
-        borrowMapper.renew(id, record.getDueDate().plusDays(renewDays));
+        int updated = borrowMapper.renew(id, record.getDueDate().plusDays(renewDays), maxRenew);
+        if (updated == 0) {
+            throw new BusinessException("续借失败，记录状态已变更，请刷新后重试");
+        }
         evictCaches();
         return borrowMapper.findById(id);
     }

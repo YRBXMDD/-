@@ -7,6 +7,7 @@
 import json
 import sys
 import time
+import threading
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -34,6 +35,19 @@ class Client:
     def __init__(self):
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.cookie_header = None
+
+    def clone_session(self):
+        """克隆当前会话 Cookie，用于并发请求测试"""
+        clone = Client()
+        if self.cookie_header:
+            clone.cookie_header = self.cookie_header
+        else:
+            for c in self.jar:
+                if c.name == "JSESSIONID":
+                    clone.cookie_header = "JSESSIONID=" + c.value
+                    break
+        return clone
 
     def call(self, method, path, params=None, body=None, raw_body=None, content_type=None):
         url = BASE + path
@@ -43,6 +57,8 @@ class Client:
                 url += "?" + urllib.parse.urlencode(clean)
         data = None
         headers = {}
+        if self.cookie_header:
+            headers["Cookie"] = self.cookie_header
         if raw_body is not None:
             data = raw_body
             headers["Content-Type"] = content_type
@@ -88,6 +104,24 @@ def add_days(d, n):
     y, m, dd = [int(x) for x in d.split("-")]
     from datetime import timedelta
     return (date(y, m, dd) + timedelta(days=n)).isoformat()
+
+
+
+def run_concurrent(clients, method, path, body=None):
+    """使用 Barrier 让多个客户端尽可能同时发起请求，返回 [(status, json), ...]"""
+    barrier = threading.Barrier(len(clients))
+    results = [None] * len(clients)
+
+    def worker(idx, client):
+        barrier.wait()
+        results[idx] = client.call(method, path, body=body)
+
+    threads = [threading.Thread(target=worker, args=(i, c)) for i, c in enumerate(clients)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
 
 
 # 1x1 PNG
@@ -257,6 +291,20 @@ if borrowed:
     else:
         check("续借成功", False, rr)
 
+# 5.4 并发续借：同一记录同时续借两次，仅允许一次成功
+if len(borrowed) >= 2:
+    rec1 = borrowed[1]
+    results = run_concurrent([reader.clone_session(), reader.clone_session()], "POST", "/api/borrows/%d/renew" % rec1["id"])
+    codes = sorted(x[0] for x in results)
+    check("并发续借仅一次成功（另一请求被拒绝）", codes == [200, 400], [(x[0], msg(x)) for x in results])
+    rr = reader.call("GET", "/api/borrows/my", params={"keyword": rec1["bookTitle"], "size": 50})
+    rows = rr[1]["data"]["list"] if ok(rr) else []
+    final = [x for x in rows if x["id"] == rec1["id"]]
+    check("并发续借后续借次数最终为 1 且应还日期只延长一次",
+          len(final) == 1 and final[0]["renewCount"] == 1 and final[0]["dueDate"] == add_days(rec1["dueDate"], 15), final[:1])
+else:
+    check("并发续借测试准备（在借记录不足 2 条）", False, len(borrowed))
+
 # 5.5 归还
 for rec in borrowed:
     before = reader.call("GET", "/api/books/%d" % rec["bookId"])[1]["data"]
@@ -267,6 +315,22 @@ for rec in borrowed:
               after["availableStock"] == before["availableStock"] + 1, rr)
     else:
         check("归还《%s》" % rec["bookTitle"], False, rr)
+
+# 5.6 并发重复借阅：同一用户同时借同一本书，只允许成功一次，库存只扣 1
+book1_before = reader.call("GET", "/api/books/1")[1]["data"]
+results = run_concurrent([reader.clone_session(), reader.clone_session()], "POST", "/api/borrows", body={"bookId": 1})
+successes = [x for x in results if ok(x)]
+failures = [x for x in results if x[0] == 400]
+check("并发重复借阅仅一次成功", len(successes) == 1 and len(failures) == 1, [(x[0], msg(x)) for x in results])
+time.sleep(0.2)
+book1_after = reader.call("GET", "/api/books/1")[1]["data"]
+check("并发借阅后库存只扣减 1 册", book1_after["availableStock"] == book1_before["availableStock"] - 1,
+      (book1_before["availableStock"], book1_after["availableStock"]))
+if successes:
+    rec = successes[0][1]["data"]
+    rr = reader.call("POST", "/api/borrows/%d/return" % rec["id"])
+    restocked = reader.call("GET", "/api/books/1")[1]["data"]["availableStock"]
+    check("并发借阅成功记录可正常归还并恢复库存", ok(rr) and restocked == book1_before["availableStock"], rr)
 
 # ============ 六、管理员：分类 / 图书 / 上传 / 用户 / 日志 / 看板 ============
 print("\n[六] 管理员业务功能")
@@ -366,6 +430,36 @@ if uid:
     guest.call("POST", "/api/auth/logout", body={})
     r = admin.call("DELETE", "/api/users/%d" % uid)
     check("删除无借阅记录的用户", ok(r), r)
+# 6.3b 会话权限实时生效：角色调整 / 禁用立即影响已有会话
+sess_name = "session" + ts
+r = admin.call("POST", "/api/users", body={"username": sess_name, "password": "sess123456", "realName": "会话测试" + ts, "role": "ADMIN", "status": 1})
+check("创建会话权限测试账号（管理员角色）", ok(r), r)
+sess_id = r[1]["data"]["id"] if ok(r) else None
+if sess_id:
+    sc = Client()
+    r = sc.call("POST", "/api/auth/login", body={"username": sess_name, "password": "sess123456"})
+    check("会话权限测试账号登录成功", ok(r), r)
+    r = sc.call("GET", "/api/users", params={"size": 1})
+    check("管理员会话可访问用户管理接口", ok(r), r)
+    r = admin.call("PUT", "/api/users/%d" % sess_id, body={"realName": "会话测试" + ts, "role": "READER", "status": 1})
+    check("管理员将该账号降级为读者", ok(r) and r[1]["data"]["role"] == "READER", r)
+    r = sc.call("GET", "/api/users", params={"size": 1})
+    check("角色降级后旧会话立即失去管理员权限（403）", r[0] == 403, r)
+    r = admin.call("PUT", "/api/users/%d" % sess_id, body={"realName": "会话测试" + ts, "role": "READER", "status": 0})
+    check("管理员禁用该账号", ok(r), r)
+    r = sc.call("GET", "/api/books")
+    check("账号被禁用后旧会话立即失效（401）", r[0] == 401 and "禁用" in msg(r), r)
+    admin.call("PUT", "/api/users/%d" % sess_id, body={"realName": "会话测试" + ts, "role": "READER", "status": 1})
+    r = sc.call("GET", "/api/books")
+    check("禁用时已被注销的旧会话不能自动恢复", r[0] == 401, r)
+    r = sc.call("POST", "/api/auth/login", body={"username": sess_name, "password": "sess123456"})
+    check("重新启用后重新登录可正常使用", ok(r), r)
+    sc.call("POST", "/api/auth/logout", body={})
+    r = admin.call("DELETE", "/api/users/%d" % sess_id)
+    check("删除会话权限测试账号", ok(r), r)
+else:
+    check("会话权限测试账号创建失败", False, r)
+
 r = admin.call("DELETE", "/api/users/2")
 check("存在借阅记录的用户禁止删除", r[0] == 400 and "借阅记录" in msg(r), r)
 r = admin.call("DELETE", "/api/users/1")
@@ -392,7 +486,8 @@ if ok(r):
 else:
     check("获取数据看板", False, r)
 
-# 6.6 操作日志（AOP）
+# 6.6 操作日志（AOP，异步写入，稍等落库）
+time.sleep(0.8)
 r = admin.call("GET", "/api/logs", params={"page": 1, "size": 100})
 check("管理员分页查询操作日志", ok(r) and r[1]["data"]["total"] >= 10, r[1]["data"]["total"] if ok(r) else r)
 if ok(r):
@@ -403,6 +498,10 @@ if ok(r):
     login_logs = [x for x in logs if x["action"] == "用户登录"]
     check("登录日志中密码字段已脱敏", len(login_logs) >= 1 and all("******" in (x["params"] or "") for x in login_logs) and
           all("admin123" not in (x["params"] or "") and "123456" not in (x["params"] or "") for x in login_logs), login_logs[:1])
+r = admin.call("GET", "/api/logs", params={"keyword": "新增用户", "page": 1, "size": 50})
+check("新增用户日志中手机号与邮箱已脱敏", ok(r) and r[1]["data"]["total"] >= 1 and
+      all("******" in (x["params"] or "") and "13812345678" not in (x["params"] or "") and "e2e@test.com" not in (x["params"] or "")
+          for x in r[1]["data"]["list"]), [(x["action"], x["params"]) for x in r[1]["data"]["list"][:1]] if ok(r) else r)
 r = admin.call("GET", "/api/logs", params={"success": 0, "page": 1, "size": 50})
 check("可筛选失败操作日志（权限/校验失败也记录）", ok(r) and r[1]["data"]["total"] >= 1, r[1]["data"]["total"] if ok(r) else r)
 today = date.today().isoformat()
@@ -440,6 +539,23 @@ check("新密码登录成功", ok(r), r)
 r = admin.call("GET", "/api/users", params={"keyword": new_name})
 if ok(r) and r[1]["data"]["list"]:
     admin.call("DELETE", "/api/users/%d" % r[1]["data"]["list"][0]["id"])
+
+# 7.1 登录失败限流（用户名 + IP 维度）
+lock_name = "lock" + ts
+anon.call("POST", "/api/auth/register", body={"username": lock_name, "password": "abc123456", "confirmPassword": "abc123456", "realName": "限流测试"})
+lc = Client()
+wrong_results = [lc.call("POST", "/api/auth/login", body={"username": lock_name, "password": "wrongpwd"}) for _ in range(5)]
+check("连续 5 次密码错误均提示用户名或密码错误", all(x[0] == 400 and "用户名或密码错误" in msg(x) for x in wrong_results),
+      [(x[0], msg(x)) for x in wrong_results[:2]])
+r = lc.call("POST", "/api/auth/login", body={"username": lock_name, "password": "abc123456"})
+check("连续失败达到 5 次后即使密码正确也被暂时锁定", r[0] == 400 and "登录失败次数过多" in msg(r), r)
+r = admin.call("GET", "/api/users", params={"keyword": lock_name})
+if ok(r) and r[1]["data"]["list"]:
+    admin.call("DELETE", "/api/users/%d" % r[1]["data"]["list"][0]["id"])
+other = Client()
+r = other.call("POST", "/api/auth/login", body={"username": "admin", "password": "admin123"})
+check("限流按用户名隔离，其他账号登录不受影响", ok(r), r)
+other.call("POST", "/api/auth/logout", body={})
 
 # ============ 八、退出登录 / 会话失效 ============
 print("\n[八] 会话与退出")

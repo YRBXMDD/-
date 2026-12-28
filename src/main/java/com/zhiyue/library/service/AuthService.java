@@ -19,10 +19,13 @@ public class AuthService {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final LoginAttemptService loginAttemptService;
 
-    public AuthService(UserMapper userMapper, PasswordEncoder passwordEncoder) {
+    public AuthService(UserMapper userMapper, PasswordEncoder passwordEncoder,
+                       LoginAttemptService loginAttemptService) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
+        this.loginAttemptService = loginAttemptService;
     }
 
     /** 注册：默认角色为 READER，密码使用 BCrypt 加密存储 */
@@ -56,18 +59,26 @@ public class AuthService {
         return userMapper.findById(user.getId());
     }
 
-    /** 登录校验：用户名/密码错误统一提示，不暴露账号是否存在；被禁用账号禁止登录 */
-    public User login(String username, String rawPassword) {
+    /**
+     * 登录校验：用户名/密码错误统一提示，不暴露账号是否存在；被禁用账号禁止登录；
+     * 同一用户名 + IP 连续失败达到上限后锁定一段时间，防止暴力猜解。
+     */
+    public User login(String username, String rawPassword, String clientIp) {
         if (username == null || username.trim().isEmpty() || rawPassword == null || rawPassword.isEmpty()) {
             throw new BusinessException("请输入用户名和密码");
         }
-        User user = userMapper.findByUsername(username.trim());
+        String uname = username.trim();
+        loginAttemptService.checkAllowed(uname, clientIp);
+        User user = userMapper.findByUsername(uname);
         if (user == null || !passwordEncoder.matches(rawPassword, user.getPassword())) {
+            loginAttemptService.recordFailure(uname, clientIp);
             throw new BusinessException("用户名或密码错误");
         }
         if (user.getStatus() == null || user.getStatus() != 1) {
+            loginAttemptService.recordFailure(uname, clientIp);
             throw new BusinessException("账号已被禁用，请联系管理员");
         }
+        loginAttemptService.reset(uname, clientIp);
         user.setPassword(null);
         return user;
     }

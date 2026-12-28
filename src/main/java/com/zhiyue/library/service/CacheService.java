@@ -2,7 +2,10 @@ package com.zhiyue.library.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.slf4j.Logger;
@@ -10,17 +13,23 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Redis 缓存服务（基于 Lettuce）。
- * 设计要点：缓存异常不影响主流程——Redis 不可用时自动降级为直接查询数据库。
+ * 设计要点：
+ * 1. 缓存异常不影响主流程——Redis 不可用时自动降级为直接查询数据库；
+ * 2. 失败熔断——出现连接 / 命令异常后 30 秒内直接跳过缓存，避免每个请求都等待连接超时；
+ * 3. 按前缀清理使用 SCAN 游标分批扫描，避免阻塞 Redis 的 KEYS 命令。
  */
 @Service
 public class CacheService {
 
     private static final Logger log = LoggerFactory.getLogger(CacheService.class);
     private static final String KEY_PREFIX = "library:";
+    private static final long CIRCUIT_COOLDOWN_MS = 30_000L;
+    private static final long SCAN_COUNT = 200L;
 
     private final RedisClient redisClient;
     private final ObjectMapper objectMapper;
@@ -31,6 +40,7 @@ public class CacheService {
     private long defaultTtlSeconds;
 
     private volatile StatefulRedisConnection<String, String> connection;
+    private volatile long circuitOpenUntil = 0L;
 
     public CacheService(RedisClient redisClient, ObjectMapper objectMapper) {
         this.redisClient = redisClient;
@@ -38,7 +48,7 @@ public class CacheService {
     }
 
     public <T> T get(String key, TypeReference<T> type) {
-        if (!enabled) {
+        if (!available()) {
             return null;
         }
         try {
@@ -48,7 +58,7 @@ public class CacheService {
             }
             return objectMapper.readValue(json, type);
         } catch (Exception e) {
-            log.debug("Redis 读取失败，已降级为数据库查询：{}", e.getMessage());
+            markFailure("读取", e);
             return null;
         }
     }
@@ -58,19 +68,19 @@ public class CacheService {
     }
 
     public void set(String key, Object value, long ttlSeconds) {
-        if (!enabled || value == null) {
+        if (!available() || value == null) {
             return;
         }
         try {
             String json = objectMapper.writeValueAsString(value);
             commands().setex(fullKey(key), Math.max(ttlSeconds, 1), json);
         } catch (Exception e) {
-            log.debug("Redis 写入失败：{}", e.getMessage());
+            markFailure("写入", e);
         }
     }
 
     public void evict(String... keys) {
-        if (!enabled) {
+        if (!available()) {
             return;
         }
         try {
@@ -78,22 +88,45 @@ public class CacheService {
                 commands().del(fullKey(key));
             }
         } catch (Exception e) {
-            log.debug("Redis 删除失败：{}", e.getMessage());
+            markFailure("删除", e);
         }
     }
 
-    /** 按前缀批量清理，例如清理所有图书列表缓存：evictByPrefix("books:") */
+    /** 按前缀清理，例如清理所有图书列表缓存：evictByPrefix("books:")，内部使用 SCAN 游标避免 KEYS 阻塞 */
     public void evictByPrefix(String keyPrefix) {
-        if (!enabled) {
+        if (!available()) {
             return;
         }
         try {
-            List<String> keys = commands().keys(fullKey(keyPrefix) + "*");
-            if (keys != null && !keys.isEmpty()) {
-                commands().del(keys.toArray(new String[0]));
+            RedisCommands<String, String> cmd = commands();
+            ScanArgs args = ScanArgs.Builder.matches(fullKey(keyPrefix) + "*").limit(SCAN_COUNT);
+            ScanCursor cursor = ScanCursor.INITIAL;
+            List<String> keys = new ArrayList<>();
+            do {
+                KeyScanCursor<String> scanCursor = cmd.scan(cursor, args);
+                if (scanCursor.getKeys() != null) {
+                    keys.addAll(scanCursor.getKeys());
+                }
+                cursor = scanCursor;
+            } while (!cursor.isFinished());
+            if (!keys.isEmpty()) {
+                cmd.del(keys.toArray(new String[0]));
             }
         } catch (Exception e) {
-            log.debug("Redis 批量删除失败：{}", e.getMessage());
+            markFailure("批量删除", e);
+        }
+    }
+
+    private boolean available() {
+        return enabled && System.currentTimeMillis() >= circuitOpenUntil;
+    }
+
+    private void markFailure(String action, Exception e) {
+        long now = System.currentTimeMillis();
+        boolean wasClosed = circuitOpenUntil <= now;
+        circuitOpenUntil = now + CIRCUIT_COOLDOWN_MS;
+        if (wasClosed) {
+            log.warn("Redis {} 失败，缓存已熔断 {} 秒：{}", action, CIRCUIT_COOLDOWN_MS / 1000, e.getMessage());
         }
     }
 
@@ -103,10 +136,10 @@ public class CacheService {
 
     private StatefulRedisConnection<String, String> getConnection() {
         StatefulRedisConnection<String, String> local = connection;
-        if (local == null) {
+        if (local == null || !local.isOpen()) {
             synchronized (this) {
                 local = connection;
-                if (local == null) {
+                if (local == null || !local.isOpen()) {
                     local = redisClient.connect();
                     connection = local;
                 }

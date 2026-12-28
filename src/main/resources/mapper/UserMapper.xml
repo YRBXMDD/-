@@ -30,6 +30,10 @@
         SELECT <include refid="cols"/> FROM sys_user WHERE id = #{id}
     </select>
 
+    <select id="findByIdForUpdate" resultType="User">
+        SELECT <include refid="cols"/> FROM sys_user WHERE id = #{id} FOR UPDATE
+    </select>
+
     <select id="findPage" resultType="User">
         SELECT <include refid="cols"/>
         FROM sys_user

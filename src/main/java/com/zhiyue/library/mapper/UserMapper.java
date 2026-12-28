@@ -11,6 +11,9 @@ public interface UserMapper {
 
     User findById(@Param("id") Long id);
 
+    /** 事务内锁定用户行（SELECT ... FOR UPDATE），用于串行化同一用户的借阅校验，防止并发超借 / 重复借阅 */
+    User findByIdForUpdate(@Param("id") Long id);
+
     List<User> findPage(@Param("keyword") String keyword,
                         @Param("role") String role,
                         @Param("status") Integer status,

@@ -10,6 +10,7 @@ import com.zhiyue.library.entity.User;
 import com.zhiyue.library.interceptor.AuthInterceptor;
 import com.zhiyue.library.service.AuthService;
 import com.zhiyue.library.util.UserContext;
+import com.zhiyue.library.util.WebUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,7 +42,7 @@ public class AuthController {
     @PostMapping("/login")
     @LogOperation(module = "认证管理", action = "用户登录")
     public Result<User> login(@RequestBody LoginRequest req, HttpServletRequest request) {
-        User user = authService.login(req.getUsername(), req.getPassword());
+        User user = authService.login(req.getUsername(), req.getPassword(), WebUtils.clientIp(request));
         HttpSession oldSession = request.getSession(false);
         if (oldSession != null) {
             oldSession.invalidate();

@@ -2,6 +2,7 @@ package com.zhiyue.library.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiyue.library.interceptor.AuthInterceptor;
+import com.zhiyue.library.mapper.UserMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
@@ -30,12 +31,14 @@ import java.util.List;
 public class WebConfig implements WebMvcConfigurer {
 
     private final ObjectMapper objectMapper;
+    private final UserMapper userMapper;
 
     @Value("${app.upload-dir}")
     private String uploadDir;
 
-    public WebConfig(ObjectMapper objectMapper) {
+    public WebConfig(ObjectMapper objectMapper, UserMapper userMapper) {
         this.objectMapper = objectMapper;
+        this.userMapper = userMapper;
     }
 
     @Override
@@ -49,7 +52,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new AuthInterceptor(objectMapper))
+        registry.addInterceptor(new AuthInterceptor(objectMapper, userMapper))
                 .addPathPatterns("/api/**")
                 .excludePathPatterns("/api/auth/login", "/api/auth/register");
     }

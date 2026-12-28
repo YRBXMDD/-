@@ -75,6 +75,9 @@
             renew_count = renew_count + 1,
             updated_at = NOW()
         WHERE id = #{id}
+          AND status = 'BORROWED'
+          AND renew_count &lt; #{maxRenew}
+          AND due_date &gt;= CURDATE()
     </update>
 
     <update id="markOverdue">

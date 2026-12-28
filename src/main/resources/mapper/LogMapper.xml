@@ -30,6 +30,10 @@
                 #{params}, #{ip}, #{durationMs}, #{success}, #{errorMsg}, NOW())
     </insert>
 
+    <delete id="deleteBefore">
+        DELETE FROM sys_log WHERE created_at &lt; #{cutoff}
+    </delete>
+
     <select id="findPage" resultType="SysLog">
         SELECT id, user_id, username, module, action, method, request_uri, http_method,
                params, ip, duration_ms, success, error_msg, created_at

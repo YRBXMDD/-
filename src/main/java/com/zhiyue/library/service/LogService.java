@@ -6,13 +6,16 @@ import com.zhiyue.library.entity.SysLog;
 import com.zhiyue.library.mapper.LogMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.util.List;
 
 /**
- * 操作日志服务
+ * 操作日志服务：异步写入 + 过期日志清理
  */
 @Service
 public class LogService {
@@ -21,16 +24,34 @@ public class LogService {
 
     private final LogMapper logMapper;
 
+    @Value("${app.log.retention-days:90}")
+    private int retentionDays;
+
     public LogService(LogMapper logMapper) {
         this.logMapper = logMapper;
     }
 
-    /** 写入日志；日志落库失败不影响业务接口返回 */
+    /** 异步写入日志，避免日志落库阻塞业务请求；日志落库失败不影响业务接口返回 */
+    @Async("logExecutor")
     public void record(SysLog sysLog) {
         try {
             logMapper.insert(sysLog);
         } catch (Exception e) {
             log.warn("写入操作日志失败：{}", e.getMessage());
+        }
+    }
+
+    /** 每天凌晨 03:30 清理超过保留天数的历史日志，防止 sys_log 无限增长 */
+    @Scheduled(cron = "0 30 3 * * ?")
+    public void cleanExpiredLogs() {
+        try {
+            LocalDate cutoff = LocalDate.now().minusDays(Math.max(retentionDays, 1));
+            int deleted = logMapper.deleteBefore(cutoff);
+            if (deleted > 0) {
+                log.info("操作日志清理：已删除 {} 之前的 {} 条历史日志", cutoff, deleted);
+            }
+        } catch (Exception e) {
+            log.warn("清理历史操作日志失败：{}", e.getMessage());
         }
     }
 

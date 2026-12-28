@@ -29,7 +29,8 @@ public interface BorrowMapper {
                      @Param("fine") BigDecimal fine,
                      @Param("remark") String remark);
 
-    int renew(@Param("id") Long id, @Param("dueDate") LocalDate dueDate);
+    /** 条件更新：仅借阅中、未超过续借次数且未逾期的记录可续借（并发安全） */
+    int renew(@Param("id") Long id, @Param("dueDate") LocalDate dueDate, @Param("maxRenew") int maxRenew);
 
     /** 把已到期未归还的记录标记为 OVERDUE */
     int markOverdue(@Param("today") LocalDate today);

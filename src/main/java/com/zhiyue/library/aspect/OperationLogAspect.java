@@ -9,6 +9,7 @@ import com.zhiyue.library.entity.SysLog;
 import com.zhiyue.library.entity.User;
 import com.zhiyue.library.service.LogService;
 import com.zhiyue.library.util.UserContext;
+import com.zhiyue.library.util.WebUtils;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,7 +41,7 @@ public class OperationLogAspect {
 
     private static final Logger log = LoggerFactory.getLogger(OperationLogAspect.class);
     private static final Pattern PASSWORD_FIELD = Pattern.compile(
-            "(\"(?:password|oldPassword|newPassword|confirmPassword|confirmPwd)\"\\s*:\\s*)\"[^\"]*\"");
+            "(\"(?:password|oldPassword|newPassword|confirmPassword|confirmPwd|phone|email)\"\\s*:\\s*)\"[^\"]*\"");
     private static final int MAX_PARAM_LENGTH = 1000;
 
     private final LogService logService;
@@ -87,7 +88,7 @@ public class OperationLogAspect {
         if (request != null) {
             sysLog.setRequestUri(request.getRequestURI());
             sysLog.setHttpMethod(request.getMethod());
-            sysLog.setIp(clientIp(request));
+            sysLog.setIp(WebUtils.clientIp(request));
         }
         sysLog.setDurationMs(durationMs);
 
@@ -159,18 +160,6 @@ public class OperationLogAspect {
             return attributes.getRequest();
         }
         return null;
-    }
-
-    private String clientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.split(",")[0].trim();
-        }
-        ip = request.getHeader("X-Real-IP");
-        if (ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.trim();
-        }
-        return request.getRemoteAddr();
     }
 
     private String truncate(String text, int max) {
