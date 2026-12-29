@@ -763,4 +763,18 @@ curl -b cookie.txt -X POST -H "Content-Type: application/json" -d '{}' \
 1. 先调用登录接口，工具会自动保存 `JSESSIONID` Cookie；
 2. 上传接口 Body 选择 `form-data`，key 为 `file`，类型选择 File；
 3. 测试读者与管理员权限差异时，可分别建立两个环境（或两个 Cookie 会话）分别登录 `reader` 与 `admin`；
-4. 完整的自动化联调用例见项目 `scripts/e2e_test.py`（114 项断言，覆盖全部 29 个接口，并包含并发借阅 / 续借、会话权限实时生效、登录限流等场景）。
+4. 完整的自动化联调用例见项目 `scripts/e2e_test.py`（126 项断言，覆盖全部 29 个接口，并包含并发借阅 / 续借、会话权限实时生效、登录限流等场景）。
+
+---
+
+## 附录：V1.3 亮点扩展接口（详见 docs/10-亮点扩展说明.md）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| POST | `/api/fines/{recordId}/pay` | 登录（本人记录） | 创建/复用逾期罚金缴费单，返回 outTradeNo、amount、channel、mock、payUrl |
+| POST | `/api/fines/mock-confirm` | 登录（本人订单） | 本地模拟收银台确认支付（MOCK 渠道，幂等） |
+| GET | `/api/fines/my` | 登录 | 我的缴费记录 |
+| GET | `/api/fines/alipay/return` | 公开 | 支付宝同步回跳：校验并主动查单确认后 302 回前端 |
+| POST | `/api/fines/alipay/notify` | 公开 | 支付宝异步通知（可选，以主动查单结果为准） |
+| POST | `/api/ai/chat` | 登录 | AI 图书助手问答，body `{message}`；返回 answer、source(AI/FALLBACK)、books |
+| GET | `/api/monitor/overview` | 管理员 | 基于 AOP 日志的运行监控：调用量、成功率、耗时、逐小时趋势、模块分布、慢操作、罚金收入 |

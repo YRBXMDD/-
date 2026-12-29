@@ -148,6 +148,33 @@ function check(name, cond, detail) {
     check('个人中心显示当前用户信息', (await page.locator('.profile-hero h2').innerText()).includes('余融斌'));
     await shot('12-profile.png');
 
+    // 9.1 运行监控（管理员）：基于 AOP 日志的运行画像
+    await page.click('.nav-item[href="#/monitor"]');
+    await page.waitForSelector('.mon-card', { timeout: 10000 });
+    await sleep(350);
+    check('运行监控渲染 4 个指标卡', await page.locator('.mon-card').count() === 4);
+    check('运行监控渲染逐小时趋势图', await page.locator('.mon-bars').count() >= 1);
+    check('运行监控显示罚金收入指标', (await page.locator('.mon-card-gold').innerText()).includes('¥'));
+    await shot('18-monitor.png');
+
+    // 9.2 AI 图书助手：页面与对话区渲染（不发起大模型请求，避免外部网络依赖）
+    await page.click('.nav-item[href="#/ai"]');
+    await page.waitForSelector('#ai-input', { timeout: 10000 });
+    await sleep(250);
+    check('AI 图书助手渲染建议问题与初始对话', await page.locator('.ai-chip').count() === 4 && await page.locator('#ai-messages .ai-msg').count() >= 1);
+    await shot('19-ai-assistant.png');
+
+    // 9.3 数据大屏：全屏可视化模式
+    await page.click('.nav-item[href="#/screen"]');
+    await page.waitForSelector('.screen-root .sc-metric', { timeout: 10000 });
+    await sleep(400);
+    check('数据大屏渲染 8 项大指标', await page.locator('.screen-root .sc-metric').count() === 8);
+    check('数据大屏模式隐藏侧边栏', await page.locator('#sidebar').isHidden());
+    await shot('20-screen.png');
+    await page.click('#sc-exit');
+    await page.waitForSelector('.stat-grid .stat-card', { timeout: 10000 });
+    await sleep(300);
+
     // 10. 退出登录 → 切换读者账号
     await page.click('#side-logout');
     await page.waitForSelector('#login-form', { timeout: 10000 });
@@ -177,6 +204,22 @@ function check(name, cond, detail) {
     await page.waitForSelector('#my-table table tbody tr', { timeout: 10000 });
     check('读者我的借阅列表渲染记录', await page.locator('#my-table table tbody tr').count() >= 1);
     await shot('15-my-borrows.png');
+
+    // 12.1 读者缴纳逾期罚金（未配置支付宝沙箱时走本地模拟收银台）
+    const payBtn = page.locator('#my-table [data-act="payfine"]').first();
+    const hasPay = (await payBtn.count()) > 0;
+    check('我的借阅显示“缴纳罚金”入口', hasPay);
+    if (hasPay) {
+        await payBtn.click();
+        await page.waitForSelector('.pay-box', { timeout: 10000 });
+        await sleep(250);
+        check('模拟收银台弹窗展示待缴金额', (await page.locator('.pay-amount').innerText()).includes('¥'));
+        await shot('21-fine-pay.png');
+        await page.click('.modal [data-act="pay"]');
+        await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 });
+        await sleep(900);
+        check('模拟支付成功后罚金状态变为“已结清”', (await page.locator('#my-table').innerText()).includes('已结清'));
+    }
 
     // 13. 读者访问管理员路由被重定向
     await page.goto(BASE + '/#/users');

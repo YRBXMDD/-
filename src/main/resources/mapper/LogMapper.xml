@@ -47,4 +47,44 @@
         SELECT COUNT(*) FROM sys_log
         <include refid="pageWhere"/>
     </select>
+
+    <!-- ============ 运行监控（基于 AOP 操作日志的二次统计分析） ============ -->
+    <select id="callOverview" resultType="map">
+        SELECT COUNT(*) AS total_calls,
+               COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0) AS failed_calls,
+               COALESCE(ROUND(AVG(duration_ms), 1), 0) AS avg_ms,
+               COALESCE(MAX(duration_ms), 0) AS max_ms
+        FROM sys_log
+        WHERE created_at &gt;= #{since}
+    </select>
+
+    <select id="moduleStats" resultType="map">
+        SELECT COALESCE(module, '未分类') AS module, COUNT(*) AS cnt
+        FROM sys_log
+        WHERE created_at &gt;= #{since}
+        GROUP BY module
+        ORDER BY cnt DESC
+    </select>
+
+    <select id="slowActions" resultType="map">
+        SELECT COALESCE(module, '未分类') AS module,
+               COALESCE(action, '未知操作') AS action,
+               COUNT(*) AS cnt,
+               ROUND(AVG(duration_ms), 1) AS avg_ms,
+               MAX(duration_ms) AS max_ms
+        FROM sys_log
+        WHERE created_at &gt;= #{since}
+        GROUP BY module, action
+        HAVING COUNT(*) &gt;= 1
+        ORDER BY avg_ms DESC
+        LIMIT 6
+    </select>
+
+    <select id="hourlyCalls" resultType="map">
+        SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H') AS hour, COUNT(*) AS cnt
+        FROM sys_log
+        WHERE created_at &gt;= #{since}
+        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d %H')
+        ORDER BY hour ASC
+    </select>
 </mapper>

@@ -12,6 +12,7 @@ CREATE DATABASE IF NOT EXISTS library24103245
 USE library24103245;
 
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS fine_payment;
 DROP TABLE IF EXISTS sys_log;
 DROP TABLE IF EXISTS borrow_record;
 DROP TABLE IF EXISTS book;
@@ -121,6 +122,28 @@ CREATE TABLE sys_log (
     KEY idx_log_username (username),
     KEY idx_log_module (module)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '系统操作日志表';
+
+-- 6. 逾期罚金缴费单表（借阅记录 1:N 缴费单；一次罚金对应一条有效缴费单）
+CREATE TABLE fine_payment (
+    id               BIGINT        NOT NULL AUTO_INCREMENT COMMENT '缴费单ID',
+    borrow_record_id BIGINT        NOT NULL COMMENT '借阅记录ID',
+    user_id          BIGINT        NOT NULL COMMENT '缴费用户ID',
+    out_trade_no     VARCHAR(64)   NOT NULL COMMENT '商户订单号（唯一）',
+    amount           DECIMAL(10,2) NOT NULL COMMENT '缴费金额（元）',
+    channel          VARCHAR(20)   NOT NULL DEFAULT 'MOCK' COMMENT '支付渠道：ALIPAY_SANDBOX / MOCK',
+    status           VARCHAR(20)   NOT NULL DEFAULT 'UNPAID' COMMENT '状态：UNPAID-待支付，PAID-已支付，CLOSED-已关闭',
+    trade_no         VARCHAR(64)   DEFAULT NULL COMMENT '第三方交易号',
+    paid_at          DATETIME      DEFAULT NULL COMMENT '支付完成时间',
+    created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_fine_out_trade_no (out_trade_no),
+    KEY idx_fine_record (borrow_record_id),
+    KEY idx_fine_user (user_id),
+    KEY idx_fine_status (status),
+    CONSTRAINT fk_fine_record FOREIGN KEY (borrow_record_id) REFERENCES borrow_record (id),
+    CONSTRAINT fk_fine_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '逾期罚金缴费单表';
 
 -- ============================================================
 -- 知阅图书借阅管理系统 - 初始化测试数据

@@ -557,6 +557,53 @@ r = other.call("POST", "/api/auth/login", body={"username": "admin", "password":
 check("限流按用户名隔离，其他账号登录不受影响", ok(r), r)
 other.call("POST", "/api/auth/logout", body={})
 
+# ============ 九、亮点扩展：罚金在线缴纳 / AI 图书助手 / 运行监控 ============
+print("\n[九] 亮点扩展（罚金在线缴纳 / AI 图书助手 / 运行监控）")
+# 9.1 罚金缴纳：读者本人已归还且产生罚金的记录（种子数据含逾期归还记录）
+r = reader.call("GET", "/api/borrows/my", params={"size": 100})
+my_records = r[1]["data"]["list"] if ok(r) else []
+fine_rec = next((x for x in my_records if float(x.get("fine") or 0) > 0 and x.get("status") == "RETURNED"), None)
+check("我的借阅中存在已归还且有罚金的记录", fine_rec is not None, my_records[:1])
+if fine_rec:
+    r = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
+    check("创建罚金缴费单成功（未配置支付宝沙箱时自动走本地模拟收银台）",
+          ok(r) and r[1]["data"]["channel"] == "MOCK" and r[1]["data"]["mock"] is True
+          and abs(float(r[1]["data"]["amount"]) - float(fine_rec["fine"])) < 0.001, r)
+    out_no = r[1]["data"]["outTradeNo"] if ok(r) else None
+    if out_no:
+        r2 = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
+        check("重复创建缴费单复用同一待支付订单（幂等）", ok(r2) and r2[1]["data"]["outTradeNo"] == out_no, r2)
+        r = reader.call("POST", "/api/fines/mock-confirm", body={"outTradeNo": out_no})
+        check("模拟收银台确认支付成功并写入交易号",
+              ok(r) and r[1]["data"]["status"] == "PAID" and (r[1]["data"]["tradeNo"] or "").startswith("MOCK")
+              and r[1]["data"]["paidAt"], r)
+        r = reader.call("GET", "/api/fines/my")
+        check("我的缴费记录可查出已支付订单",
+              ok(r) and any(p["outTradeNo"] == out_no and p["status"] == "PAID" for p in r[1]["data"]), r[1]["data"] if ok(r) else r)
+        r = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
+        check("已结清的罚金不可重复缴纳", r[0] == 400 and "已结清" in msg(r), r)
+r = admin.call("POST", "/api/fines/12/pay")
+check("只能为本人借阅记录缴纳罚金（管理员代缴他人记录被拒）", r[0] == 403, r)
+# 9.2 AI 图书助手：仅校验参数（不在自动化脚本中调用真实大模型，避免网络与费用波动）
+r = reader.call("POST", "/api/ai/chat", body={"message": "  "})
+check("AI 助手空消息校验返回 400", r[0] == 400 and "请输入" in msg(r), r)
+r = reader.call("POST", "/api/ai/chat", body={"message": "x" * 301})
+check("AI 助手问题过长校验返回 400", r[0] == 400 and "300" in msg(r), r)
+# 9.3 运行监控：仅管理员可用
+r = reader.call("GET", "/api/monitor/overview")
+check("读者访问运行监控返回 403", r[0] == 403, r)
+r = admin.call("GET", "/api/monitor/overview")
+if ok(r):
+    d = r[1]["data"]
+    check("运行监控返回完整指标（调用量/成功率/耗时/逐小时/模块/慢操作/罚金）",
+          all(k in d for k in ["calls", "successRate", "avgMs", "maxMs", "hourly", "modules", "slowActions", "finance"])
+          and len(d.get("hourly", [])) == 24 and d["calls"] >= 10,
+          {k: d.get(k) for k in ["calls", "successRate", "avgMs", "finance"]})
+    check("运行监控统计到已收罚金（笔数与金额）",
+          d.get("finance", {}).get("paidCount", 0) >= 1 and float(d["finance"].get("paidAmount", 0)) >= 1.0, d.get("finance"))
+else:
+    check("获取运行监控数据", False, r)
+
 # ============ 八、退出登录 / 会话失效 ============
 print("\n[八] 会话与退出")
 admin.call("POST", "/api/auth/logout", body={})

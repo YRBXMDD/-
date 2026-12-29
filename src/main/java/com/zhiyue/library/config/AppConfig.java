@@ -51,7 +51,7 @@ import java.time.format.DateTimeFormatter;
 @EnableAspectJAutoProxy(proxyTargetClass = true)
 @EnableScheduling
 @EnableAsync
-@PropertySource("classpath:application.properties")
+@PropertySource(value = {"classpath:application.properties", "classpath:secret.properties"}, ignoreResourceNotFound = true)
 public class AppConfig implements InitializingBean {
 
     public static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");

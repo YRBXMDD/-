@@ -46,6 +46,7 @@
         state.user = null;
         state.authMode = mode || 'login';
         state.prefill = prefill || '';
+        document.body.classList.remove('screen-mode');
         if (window.UI && UI.closeModal) UI.closeModal();
         closeSidebar();
         $('app-root').classList.add('hidden');
@@ -274,11 +275,11 @@
         const admin = u.role === 'ADMIN';
         let html = '<div class="side-brand"><div class="brand-mark">' + bookMarkSvg() + '</div>' +
             '<div><b>知阅</b><span>图书借阅管理系统</span></div></div><div class="nav-scroll">';
-        html += '<div class="nav-group-title">概 览</div>' + navItem('dashboard', 'dashboard', '数据看板');
-        html += '<div class="nav-group-title">图 书</div>' + navItem('books', 'book', admin ? '图书管理' : '图书检索') + navItem('categories', 'tag', '图书分类');
+        html += '<div class="nav-group-title">概 览</div>' + navItem('dashboard', 'dashboard', '数据看板') + navItem('screen', 'eye', '数据大屏');
+        html += '<div class="nav-group-title">图 书</div>' + navItem('books', 'book', admin ? '图书管理' : '图书检索') + navItem('categories', 'tag', '图书分类') + navItem('ai', 'star', 'AI 图书助手');
         html += '<div class="nav-group-title">借 阅</div>' + navItem('my-borrows', 'swap', '我的借阅');
         if (admin) {
-            html += '<div class="nav-group-title">系统管理</div>' + navItem('borrows', 'clock', '借阅管理') + navItem('users', 'users', '用户管理') + navItem('logs', 'logs', '操作日志');
+            html += '<div class="nav-group-title">系统管理</div>' + navItem('borrows', 'clock', '借阅管理') + navItem('users', 'users', '用户管理') + navItem('logs', 'logs', '操作日志') + navItem('monitor', 'chart', '运行监控');
         }
         html += '<div class="nav-group-title">账 户</div>' + navItem('profile', 'user', '个人中心');
         html += '</div><div class="side-foot"><div class="side-user">' +

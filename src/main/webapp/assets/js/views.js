@@ -172,6 +172,7 @@
                 '    <div class="greet-chip ' + (my.overdue > 0 ? 'alert' : '') + '"><b>' + (my.overdue || 0) + '</b><span>逾期未还</span></div>' +
                 '    <div class="greet-chip"><b>' + (my.returned || 0) + '</b><span>已归还</span></div>' +
                 '  </div>' +
+                '  <a class="btn btn-soft btn-sm dash-screen-btn" href="#/screen" title="全屏可视化数据大屏">' + icon('eye', 15) + '<span>数据大屏</span></a>' +
                 '</div>' +
                 '<div class="stat-grid">' +
                 '  <div class="stat-card"><div class="stat-icon teal">' + icon('book', 19) + '</div><div><div class="stat-label">馆藏图书</div><div class="stat-value">' + (ov.bookTitles || 0) + '</div><div class="stat-foot">共 ' + (ov.totalStock || 0) + ' 册馆藏</div></div></div>' +
@@ -700,12 +701,59 @@
         }
     }
 
+    /* ---------------- 罚金缴纳：支付宝沙箱 / 本地模拟收银台 ---------------- */
+    async function doPayFine(rec, after) {
+        let order;
+        try {
+            const res = await API.post('/fines/' + rec.id + '/pay', {});
+            order = res.data;
+        } catch (e) {
+            toast(e.message, 'error');
+            return;
+        }
+        if (!order) return;
+        if (order.payUrl) {
+            toast('正在跳转支付宝沙箱收银台…');
+            window.location.href = order.payUrl;
+            return;
+        }
+        modal({
+            title: '模拟收银台（支付宝沙箱未配置）',
+            size: 'sm',
+            body: '<div class="pay-box">' +
+                '<div class="pay-amount">¥' + money(order.amount) + '</div>' +
+                '<p class="pay-desc">《' + esc(rec.bookTitle || order.bookTitle || '') + '》逾期罚金</p>' +
+                '<p class="pay-tip">商户订单号：' + esc(order.outTradeNo) + '</p>' +
+                '<p class="pay-tip">当前未检测到支付宝沙箱 APPID / 密钥配置，系统自动切换为本地模拟收银台：点击“确认支付”即模拟支付成功并完成罚金结清。</p>' +
+                '</div>',
+            footer: '<button type="button" class="btn btn-ghost" data-act="cancel">取消</button>' +
+                '<button type="button" class="btn btn-primary" data-act="pay">' + icon('shield', 15) + '确认支付 ¥' + money(order.amount) + '</button>',
+            onMount: function (el, close) {
+                el.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                const okBtn = el.querySelector('[data-act="pay"]');
+                okBtn.addEventListener('click', async function () {
+                    okBtn.disabled = true;
+                    try {
+                        await API.post('/fines/mock-confirm', {outTradeNo: order.outTradeNo});
+                        close();
+                        toast('支付成功，罚金已结清');
+                        if (after) after();
+                    } catch (e) {
+                        toast(e.message, 'error');
+                        okBtn.disabled = false;
+                    }
+                });
+            }
+        });
+    }
+
     ROUTES['my-borrows'] = {
         title: '我的借阅',
         subtitle: '查看借阅记录，办理续借与归还',
         async render(view) {
             const q = {keyword: '', status: '', page: 1, size: 8};
             let currentList = [];
+            let paidMap = {};
             view.innerHTML =
                 '<div class="page-head"><div><h1>我的借阅</h1><p>这里记录了你借出的每一本书：可在应还日期前续借一次，逾期将按 ¥0.50/天 计收罚金。</p></div>' +
                 '<div class="page-head-actions"><button type="button" class="btn btn-ghost" id="my-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
@@ -729,6 +777,9 @@
                 let html = '<table class="table"><thead><tr><th>图书</th><th>借出日期</th><th>应还日期</th><th>归还日期</th><th>状态</th><th>续借 / 罚金</th><th>操作</th></tr></thead><tbody>';
                 list.forEach(function (r) {
                     const isReturned = r.status === 'RETURNED';
+                    const fineNum = Number(r.fine) || 0;
+                    const finePaid = paidMap[r.id] === 'PAID';
+                    const needPay = isReturned && fineNum > 0 && !finePaid;
                     const canRenew = !isReturned && (r.renewCount || 0) < 1 && r.status !== 'OVERDUE' && todayStr() <= fmtDate(r.dueDate);
                     const renewTitle = isReturned ? '已归还，无需续借' : (r.renewCount >= 1 ? '已续借 1 次，不可再次续借' : (r.status === 'OVERDUE' ? '已逾期，请先归还' : '续借 15 天'));
                     html += '<tr>' +
@@ -738,9 +789,12 @@
                         '<td class="nowrap">' + fmtDate(r.dueDate) + (r.overdueDays > 0 && !isReturned ? '<div class="cell-sub text-red">已逾期 ' + r.overdueDays + ' 天</div>' : '') + '</td>' +
                         '<td class="nowrap">' + fmtDate(r.returnDate) + '</td>' +
                         '<td>' + borrowBadge(r) + '</td>' +
-                        '<td><div>续借 ' + (r.renewCount || 0) + ' 次</div><div class="cell-sub ' + (Number(r.fine) > 0 ? 'text-red' : '') + '">罚金 ¥' + money(r.fine) + '</div></td>' +
+                        '<td><div>续借 ' + (r.renewCount || 0) + ' 次</div><div class="cell-sub ' + (fineNum > 0 ? 'text-red' : '') + '">罚金 ¥' + money(r.fine) +
+                        (fineNum > 0 && isReturned ? (finePaid ? ' · <span class="text-ok">已结清</span>' : ' · <span class="text-amber">待缴</span>') : '') + '</div></td>' +
                         '<td><div class="actions">' +
-                        (isReturned ? '<span class="text-muted" style="font-size:12px;">已完成</span>' :
+                        (isReturned ? (needPay
+                            ? '<button type="button" class="btn btn-sm btn-primary" data-act="payfine" data-id="' + r.id + '">' + icon('shield', 13) + '缴纳罚金</button>'
+                            : '<span class="text-muted" style="font-size:12px;">已完成</span>') :
                             '<button type="button" class="btn btn-sm btn-soft" data-act="return" data-id="' + r.id + '">归还</button>' +
                             '<button type="button" class="btn btn-sm btn-ghost" data-act="renew" data-id="' + r.id + '" ' + (canRenew ? '' : 'disabled') + ' title="' + renewTitle + '">续借</button>') +
                         '</div></td></tr>';
@@ -752,9 +806,17 @@
             async function load() {
                 tableEl.innerHTML = '<div class="empty"><b>正在加载</b><span>请稍候…</span></div>';
                 try {
-                    const res = await API.get('/borrows/my', {keyword: q.keyword, status: q.status, page: q.page, size: q.size});
+                    const results = await Promise.all([
+                        API.get('/borrows/my', {keyword: q.keyword, status: q.status, page: q.page, size: q.size}),
+                        API.get('/fines/my').catch(function () { return {data: []}; })
+                    ]);
+                    const res = results[0];
                     const pageData = res.data;
                     currentList = pageData.list || [];
+                    paidMap = {};
+                    (results[1].data || []).forEach(function (p) {
+                        if (paidMap[p.borrowRecordId] === undefined) paidMap[p.borrowRecordId] = p.status;
+                    });
                     renderRows(pageData);
                     bindPagination(pagerEl, pageData, function (p) { q.page = p; load(); });
                 } catch (e) {
@@ -770,6 +832,7 @@
                 if (!rec) return;
                 if (btn.getAttribute('data-act') === 'return') doReturn(rec, load);
                 if (btn.getAttribute('data-act') === 'renew') doRenew(rec, load);
+                if (btn.getAttribute('data-act') === 'payfine') doPayFine(rec, load);
             });
             view.querySelector('#my-kw').addEventListener('input', debounce(function (e) {
                 q.keyword = e.target.value.trim(); q.page = 1; load();
@@ -777,6 +840,10 @@
             view.querySelector('#my-status').addEventListener('change', function (e) { q.status = e.target.value; q.page = 1; load(); });
             view.querySelector('#my-refresh').addEventListener('click', load);
             await load();
+            if (state.routeParams && state.routeParams.paid) {
+                toast(state.routeParams.paid === '1' ? '支付成功，罚金已结清' : '支付未完成，请稍后重试', state.routeParams.paid === '1' ? '' : 'warn');
+                history.replaceState(null, '', '#/my-borrows');
+            }
         }
     };
 
@@ -1296,6 +1363,247 @@
                     btn.innerHTML = oldHtml;
                 }
             });
+        }
+    };
+
+    /* ============================================================
+     * AI 图书助手（大模型问答 + 本地馆藏检索降级）
+     * ============================================================ */
+    ROUTES.ai = {
+        title: 'AI 图书助手',
+        subtitle: '大模型馆藏问答与智能荐书',
+        async render(view) {
+            view.innerHTML =
+                '<div class="page-head"><div><h1>AI 图书助手</h1><p>接入大模型的馆藏咨询与图书推荐：可以问“学 Java 看什么”“历史类有什么好书”，也可以让它根据馆藏推荐阅读清单。</p></div>' +
+                '<div class="page-head-actions"><button type="button" class="btn btn-ghost" id="ai-clear">' + icon('refresh', 15) + '清空对话</button></div></div>' +
+                '<div class="card card-pad ai-card">' +
+                '  <div class="ai-messages" id="ai-messages"></div>' +
+                '  <div class="ai-suggest" id="ai-suggest">' +
+                '    <button type="button" class="ai-chip" data-q="推荐 3 本 Java 入门书籍">推荐 3 本 Java 入门书籍</button>' +
+                '    <button type="button" class="ai-chip" data-q="历史类有哪些值得一读的书？">历史类有哪些好书？</button>' +
+                '    <button type="button" class="ai-chip" data-q="有哪些科幻小说可以借？">有哪些科幻小说？</button>' +
+                '    <button type="button" class="ai-chip" data-q="逾期罚金是怎么计算的？">逾期罚金怎么算？</button>' +
+                '  </div>' +
+                '  <form class="ai-form" id="ai-form" autocomplete="off">' +
+                '    <input class="input" id="ai-input" maxlength="300" placeholder="输入你的问题，例如：帮我推荐两本讲设计的书">' +
+                '    <button type="submit" class="btn btn-primary" id="ai-send">' + icon('star', 16) + '<span>发送</span></button>' +
+                '  </form>' +
+                '  <div class="ai-note">AI 生成内容仅供参考；大模型未配置或不可用时自动降级为本地馆藏关键词检索。</div>' +
+                '</div>';
+            const msgsEl = view.querySelector('#ai-messages');
+            const inputEl = view.querySelector('#ai-input');
+            const sendBtn = view.querySelector('#ai-send');
+            const answers = [];
+
+            function scrollDown() { msgsEl.scrollTop = msgsEl.scrollHeight; }
+            function pushMsg(role, html) {
+                const div = document.createElement('div');
+                div.className = 'ai-msg ' + role;
+                div.innerHTML = (role === 'bot' ? '<span class="ai-avatar">' + icon('star', 15) + '</span>' : '') +
+                    '<div class="ai-bubble">' + html + '</div>';
+                msgsEl.appendChild(div);
+                scrollDown();
+                return div;
+            }
+            function welcome() {
+                msgsEl.innerHTML = '';
+                pushMsg('bot', '<b>你好，我是知阅 AI 图书助手。</b><br>我可以根据馆藏为你推荐图书、介绍借阅规则，或帮你规划阅读清单。试试下方的问题，或直接输入你想找的书。');
+            }
+            welcome();
+
+            async function ask(text) {
+                const q = (text || '').trim();
+                if (!q) return;
+                pushMsg('user', esc(q));
+                inputEl.value = '';
+                sendBtn.disabled = true;
+                const holder = pushMsg('bot', '<span class="ai-thinking">' + icon('refresh', 14) + ' 正在思考…</span>');
+                try {
+                    const res = await API.post('/ai/chat', {message: q});
+                    const d = res.data || {};
+                    let html = '<div class="ai-answer">' + esc(d.answer || '').replace(/\n/g, '<br>') + '</div>';
+                    if (d.books && d.books.length) {
+                        html += '<div class="ai-books">' + d.books.map(function (b) {
+                            return '<button type="button" class="ai-book" data-book-id="' + b.id + '">《' + esc(b.title) + '》' +
+                                '<span>' + esc(b.author || '') + ' · 可借 ' + (b.availableStock == null ? 0 : b.availableStock) + ' 册</span></button>';
+                        }).join('') + '</div>';
+                    }
+                    html += '<div class="ai-src">' + (d.source === 'AI' ? '由大模型生成（DeepSeek）' : '本地馆藏检索（降级模式）') + '</div>';
+                    holder.querySelector('.ai-bubble').innerHTML = '<span class="ai-avatar">' + icon('star', 15) + '</span>' + html;
+                    holder.querySelector('.ai-bubble').classList.add('has-rich');
+                    holder.querySelectorAll('.ai-book').forEach(function (btn) {
+                        btn.addEventListener('click', function () { openBookDetail(Number(btn.getAttribute('data-book-id'))); });
+                    });
+                } catch (e) {
+                    holder.querySelector('.ai-bubble').innerHTML = '<span class="text-red">' + esc(e.message || '请求失败') + '</span>';
+                } finally {
+                    sendBtn.disabled = false;
+                    answers.push(q);
+                    scrollDown();
+                }
+            }
+
+            view.querySelector('#ai-form').addEventListener('submit', function (e) {
+                e.preventDefault();
+                ask(inputEl.value);
+            });
+            view.querySelectorAll('.ai-chip').forEach(function (chip) {
+                chip.addEventListener('click', function () { ask(chip.getAttribute('data-q')); });
+            });
+            view.querySelector('#ai-clear').addEventListener('click', welcome);
+        }
+    };
+
+    /* ============================================================
+     * 运行监控（管理员）：基于 AOP 操作日志的二次统计
+     * ============================================================ */
+    ROUTES.monitor = {
+        title: '运行监控',
+        subtitle: '基于 AOP 操作日志的运行画像',
+        admin: true,
+        async render(view) {
+            view.innerHTML =
+                '<div class="page-head"><div><h1>运行监控</h1><p>复用 AOP 操作日志（sys_log）做二次统计：近 24 小时调用量、成功率、耗时排行、模块分布与罚金收入。</p></div>' +
+                '<div class="page-head-actions"><button type="button" class="btn btn-ghost" id="mon-refresh">' + icon('refresh', 15) + '刷新</button></div></div>' +
+                '<div id="mon-body"><div class="card card-pad"><div class="empty"><b>正在加载</b><span>请稍候…</span></div></div></div>';
+            const body = view.querySelector('#mon-body');
+
+            function hourlySvg(hourly) {
+                const W = 760, H = 190, padL = 34, padB = 26, padT = 14, padR = 8;
+                const plotW = W - padL - padR, plotH = H - padT - padB;
+                const max = Math.max(1, ...hourly.map(function (x) { return x.count || 0; }));
+                let svg = '<svg class="mon-bars" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="近 24 小时调用趋势">';
+                for (let i = 0; i <= 3; i++) {
+                    const y = padT + plotH * i / 3;
+                    svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="#efede6" stroke-width="1"/>';
+                    svg += '<text x="' + (padL - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#7b8a85">' + Math.round(max * (3 - i) / 3) + '</text>';
+                }
+                const gw = plotW / Math.max(hourly.length, 1);
+                hourly.forEach(function (h, i) {
+                    const bh = Math.max(h.count ? 3 : 0, plotH * (h.count || 0) / max);
+                    const x = padL + gw * i + gw * 0.18, bw = gw * 0.64;
+                    if (bh > 0) {
+                        svg += '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="#0e7a67"><title>' + h.hour + ' 调用 ' + h.count + ' 次</title></rect>';
+                    }
+                    if (i % 3 === 0) {
+                        svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#7b8a85">' + h.label + '</text>';
+                    }
+                });
+                svg += '</svg>';
+                return svg;
+            }
+
+            function render(d) {
+                const fin = d.finance || {};
+                const modules = d.modules || [];
+                const slow = d.slowActions || [];
+                const maxModule = Math.max(1, ...modules.map(function (m) { return m.count || 0; }));
+                const moduleHtml = modules.length === 0 ? emptyHtml('暂无模块数据', '产生操作日志后将在此展示') : modules.map(function (m) {
+                    const pct = Math.max(6, Math.round((m.count || 0) / maxModule * 100));
+                    return '<div class="mon-bar-row"><span class="mon-bar-name">' + esc(m.module || '未分类') + '</span>' +
+                        '<span class="mon-bar"><i style="width:' + pct + '%"></i></span><b>' + (m.count || 0) + '</b></div>';
+                }).join('');
+                const slowHtml = slow.length === 0 ? '<tr><td colspan="5" class="text-muted">暂无数据</td></tr>' : slow.map(function (s) {
+                    return '<tr><td>' + esc(s.module || '-') + '</td><td>' + esc(s.action || '-') + '</td><td class="nowrap">' + (s.count || 0) + ' 次</td>' +
+                        '<td class="nowrap">' + Number(s.avgMs || 0).toFixed(1) + ' ms</td><td class="nowrap">' + (s.maxMs || 0) + ' ms</td></tr>';
+                }).join('');
+                body.innerHTML =
+                    '<div class="mon-grid">' +
+                    '  <div class="mon-card"><span class="mon-label">近 24h 调用量</span><b class="mon-val">' + (d.calls || 0) + '</b><span class="mon-sub">成功 ' + (d.success || 0) + ' · 失败 ' + (d.failed || 0) + '</span></div>' +
+                    '  <div class="mon-card"><span class="mon-label">请求成功率</span><b class="mon-val">' + Number(d.successRate || 0).toFixed(1) + '%</b><span class="mon-sub">基于 sys_log.success 统计</span></div>' +
+                    '  <div class="mon-card"><span class="mon-label">平均响应耗时</span><b class="mon-val">' + Number(d.avgMs || 0).toFixed(1) + ' ms</b><span class="mon-sub">最大 ' + (d.maxMs || 0) + ' ms</span></div>' +
+                    '  <div class="mon-card mon-card-gold"><span class="mon-label">已收逾期罚金</span><b class="mon-val">¥' + money(fin.paidAmount || 0) + '</b><span class="mon-sub">已结清 ' + (fin.paidCount || 0) + ' 笔 · 支付宝沙箱 / 模拟支付</span></div>' +
+                    '</div>' +
+                    '<div class="card card-pad"><div class="card-head"><h3>近 24 小时调用趋势</h3><span class="card-sub">数据生成时间 ' + esc(d.generatedAt || '') + '</span></div>' + hourlySvg(d.hourly || []) + '</div>' +
+                    '<div class="mon-two">' +
+                    '  <div class="card card-pad"><div class="card-head"><h3>模块调用分布</h3><span class="card-sub">按业务模块</span></div>' + moduleHtml + '</div>' +
+                    '  <div class="card card-pad"><div class="card-head"><h3>耗时最高操作 TOP 6</h3><span class="card-sub">按平均耗时降序</span></div>' +
+                    '    <div class="table-wrap"><table class="table"><thead><tr><th>模块</th><th>操作</th><th>次数</th><th>平均耗时</th><th>最大耗时</th></tr></thead><tbody>' + slowHtml + '</tbody></table></div>' +
+                    '  </div>' +
+                    '</div>';
+            }
+
+            async function load() {
+                try {
+                    const res = await API.get('/monitor/overview');
+                    render(res.data || {});
+                } catch (e) {
+                    if (e.code === 401) return;
+                    body.innerHTML = emptyHtml('加载失败', e.message);
+                }
+            }
+            view.querySelector('#mon-refresh').addEventListener('click', load);
+            await load();
+        }
+    };
+
+    /* ============================================================
+     * 数据大屏（全屏可视化，30s 自动刷新）
+     * ============================================================ */
+    ROUTES.screen = {
+        title: '数据大屏',
+        subtitle: '实时数据可视化大屏',
+        async render(view) {
+            document.body.classList.add('screen-mode');
+            let timer = null;
+            let alive = true;
+            const cleanup = function () {
+                alive = false;
+                document.body.classList.remove('screen-mode');
+                if (timer) { clearInterval(timer); timer = null; }
+                window.removeEventListener('hashchange', cleanup);
+            };
+            window.addEventListener('hashchange', cleanup);
+            view.innerHTML = '<div class="screen-root" id="screen-root"><div class="sc-empty">正在加载大屏数据…</div></div>';
+            const root = view.querySelector('#screen-root');
+
+            function draw(d) {
+                if (!alive) return;
+                const ov = d.overview || {};
+                const cats = d.categoryStats || [];
+                const trend = d.monthlyTrend || [];
+                const hot = d.hotBooks || [];
+                const recent = d.recentBorrows || [];
+                const metrics = [
+                    ['馆藏品种', ov.bookTitles || 0, '种'], ['馆藏总册', ov.totalStock || 0, '册'], ['当前可借', ov.availableStock || 0, '册'], ['注册用户', ov.userCount || 0, '人'],
+                    ['当前借出', ov.activeBorrows || 0, '本'], ['逾期未还', ov.overdueCount || 0, '本'], ['今日借阅', ov.todayBorrows || 0, '次'], ['历史借阅', ov.totalBorrows || 0, '次']
+                ];
+                const metricHtml = metrics.map(function (m) {
+                    return '<div class="sc-metric"><div class="sc-metric-val">' + m[1] + '<i>' + m[2] + '</i></div><div class="sc-metric-label">' + m[0] + '</div></div>';
+                }).join('');
+                const legendHtml = cats.map(function (c, i) {
+                    return '<span><i style="background:' + DONUT_COLORS[i % DONUT_COLORS.length] + '"></i>' + esc(c.name) + ' ' + c.value + ' 种</span>';
+                }).join('');
+                const hotHtml = hot.length === 0 ? '<div class="sc-empty">暂无数据</div>' : hot.map(function (b, i) {
+                    return '<div class="sc-hot"><span class="sc-rank">' + (i + 1) + '</span><span class="sc-hot-title">《' + esc(b.title) + '》</span><span class="sc-hot-meta">' + esc(b.author || '') + '</span><b>' + (b.borrowCount || 0) + ' 次</b></div>';
+                }).join('');
+                const recentHtml = recent.length === 0 ? '<div class="sc-empty">暂无数据</div>' : recent.slice(0, 6).map(function (r) {
+                    return '<div class="sc-recent"><b>' + esc(r.realName || r.username || '读者') + '</b> 借阅《' + esc(r.bookTitle || '') + '》<span>' + fmtDate(r.borrowDate) + '</span></div>';
+                }).join('');
+                root.innerHTML =
+                    '<div class="sc-head"><div class="sc-brand"><span class="sc-logo">' + icon('book', 26) + '</span><div><h1>知阅图书馆 · 数据可视化大屏</h1><p>ZHIYUE LIBRARY DATA SCREEN</p></div></div>' +
+                    '<div class="sc-head-right"><span class="sc-clock">' + new Date().toLocaleString('zh-CN', {hour12: false}) + '</span><span class="sc-live">● 每 30 秒自动刷新</span>' +
+                    '<button type="button" class="sc-exit" id="sc-exit">退出大屏</button></div></div>' +
+                    '<div class="sc-metrics">' + metricHtml + '</div>' +
+                    '<div class="sc-row"><div class="sc-panel"><h3>馆藏分类分布</h3><div class="sc-chart">' + buildDonut(cats) + '<div class="sc-legend">' + legendHtml + '</div></div></div>' +
+                    '<div class="sc-panel"><h3>近 6 个月借还趋势</h3><div class="sc-chart">' + buildTrend(trend) + '</div></div></div>' +
+                    '<div class="sc-row"><div class="sc-panel"><h3>热门图书 TOP 5</h3><div class="sc-list">' + hotHtml + '</div></div>' +
+                    '<div class="sc-panel"><h3>最近借阅动态</h3><div class="sc-list">' + recentHtml + '</div></div></div>';
+                const exitBtn = root.querySelector('#sc-exit');
+                if (exitBtn) exitBtn.addEventListener('click', function () { location.hash = '#/dashboard'; });
+            }
+
+            async function paint() {
+                try {
+                    const res = await API.get('/dashboard/stats');
+                    draw(res.data || {});
+                } catch (e) {
+                    if (!alive || e.code === 401) return;
+                    root.innerHTML = '<div class="sc-empty">数据加载失败：' + esc(e.message) + '</div>';
+                }
+            }
+            await paint();
+            timer = setInterval(paint, 30000);
         }
     };
 })();

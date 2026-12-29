@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.FinePaymentMapper">
+
+    <sql id="cols">
+        f.id, f.borrow_record_id, f.user_id, f.out_trade_no, f.amount, f.channel, f.status,
+        f.trade_no, f.paid_at, f.created_at, f.updated_at
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO fine_payment (borrow_record_id, user_id, out_trade_no, amount, channel, status,
+                                  trade_no, paid_at, created_at, updated_at)
+        VALUES (#{borrowRecordId}, #{userId}, #{outTradeNo}, #{amount}, #{channel}, #{status},
+                NULL, NULL, NOW(), NOW())
+    </insert>
+
+    <select id="findByOutTradeNo" resultType="FinePayment">
+        SELECT <include refid="cols"/>, b.title AS book_title
+        FROM fine_payment f
+        LEFT JOIN borrow_record r ON f.borrow_record_id = r.id
+        LEFT JOIN book b ON r.book_id = b.id
+        WHERE f.out_trade_no = #{outTradeNo}
+    </select>
+
+    <select id="findLatestByRecord" resultType="FinePayment">
+        SELECT <include refid="cols"/>
+        FROM fine_payment f
+        WHERE f.borrow_record_id = #{recordId}
+        ORDER BY f.id DESC LIMIT 1
+    </select>
+
+    <select id="findPaidByRecord" resultType="FinePayment">
+        SELECT <include refid="cols"/>
+        FROM fine_payment f
+        WHERE f.borrow_record_id = #{recordId} AND f.status = 'PAID'
+        ORDER BY f.id DESC LIMIT 1
+    </select>
+
+    <update id="markPaid">
+        UPDATE fine_payment
+        SET status = 'PAID',
+            trade_no = #{tradeNo},
+            paid_at = NOW(),
+            updated_at = NOW()
+        WHERE out_trade_no = #{outTradeNo} AND status = 'UNPAID'
+    </update>
+
+    <select id="findByUser" resultType="FinePayment">
+        SELECT <include refid="cols"/>, b.title AS book_title, u.real_name, u.username
+        FROM fine_payment f
+        LEFT JOIN borrow_record r ON f.borrow_record_id = r.id
+        LEFT JOIN book b ON r.book_id = b.id
+        LEFT JOIN sys_user u ON f.user_id = u.id
+        WHERE f.user_id = #{userId}
+        ORDER BY f.id DESC
+        LIMIT 50
+    </select>
+
+    <select id="financeOverview" resultType="map">
+        SELECT COUNT(*) AS paid_count,
+               COALESCE(SUM(amount), 0) AS paid_amount
+        FROM fine_payment
+        WHERE status = 'PAID'
+    </select>
+</mapper>
