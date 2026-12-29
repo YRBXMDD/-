@@ -854,6 +854,12 @@
             }, 320));
             view.querySelector('#my-status').addEventListener('change', function (e) { q.status = e.target.value; q.page = 1; load(); });
             view.querySelector('#my-refresh').addEventListener('click', load);
+            // 从支付宝收银台标签页切回本页时自动同步一次（后端会对未支付订单主动查单，状态即时刷新）
+            const onVisible = function () { if (document.visibilityState === 'visible') load(); };
+            document.addEventListener('visibilitychange', onVisible);
+            window.addEventListener('hashchange', function () {
+                document.removeEventListener('visibilitychange', onVisible);
+            }, { once: true });
             await load();
             if (state.routeParams && state.routeParams.paid) {
                 toast(state.routeParams.paid === '1' ? '支付成功，罚金已结清' : '支付未完成，请稍后重试', state.routeParams.paid === '1' ? '' : 'warn');

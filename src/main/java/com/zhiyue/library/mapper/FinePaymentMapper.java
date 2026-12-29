@@ -3,6 +3,7 @@ package com.zhiyue.library.mapper;
 import com.zhiyue.library.entity.FinePayment;
 import org.apache.ibatis.annotations.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -24,4 +25,7 @@ public interface FinePaymentMapper {
     List<FinePayment> findByUser(@Param("userId") Long userId);
 
     Map<String, Object> financeOverview();
+
+    /** 指定时间之后创建、仍未支付的支付宝沙箱缴费单（用于对账补偿 / 定时同步） */
+    List<FinePayment> findPendingAlipay(@Param("since") LocalDateTime since, @Param("limit") int limit);
 }

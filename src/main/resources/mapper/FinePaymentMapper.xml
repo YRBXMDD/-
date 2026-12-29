@@ -56,6 +56,14 @@
         LIMIT 50
     </select>
 
+    <select id="findPendingAlipay" resultType="FinePayment">
+        SELECT <include refid="cols"/>
+        FROM fine_payment f
+        WHERE f.status = 'UNPAID' AND f.channel = 'ALIPAY_SANDBOX' AND f.created_at &gt;= #{since}
+        ORDER BY f.id DESC
+        LIMIT #{limit}
+    </select>
+
     <select id="financeOverview" resultType="map">
         SELECT COUNT(*) AS paid_count,
                COALESCE(SUM(amount), 0) AS paid_amount

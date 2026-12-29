@@ -203,10 +203,11 @@ public class AlipaySandboxClient {
         }
     }
 
+    /** 生成 URL 编码后的参数串；注意不能过滤 sign —— 交易查询等 POST 请求的签名需要放在表单体里 */
     private String encodedParams(Map<String, String> params) {
         StringBuilder sb = new StringBuilder();
         params.forEach((k, v) -> {
-            if (v == null || v.isEmpty() || "sign".equals(k)) {
+            if (v == null || v.isEmpty()) {
                 return;
             }
             if (sb.length() > 0) {

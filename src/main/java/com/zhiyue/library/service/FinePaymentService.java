@@ -9,11 +9,13 @@ import com.zhiyue.library.mapper.FinePaymentMapper;
 import com.zhiyue.library.util.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,14 @@ public class FinePaymentService {
         }
 
         FinePayment existing = finePaymentMapper.findLatestByRecord(recordId);
+        if (existing != null && "UNPAID".equals(existing.getStatus()) && CHANNEL_ALIPAY.equals(existing.getChannel())) {
+            // 支付可能已完成但浏览器未回跳（关页、弱网、跨标签页等），下单前先向支付宝主动对账
+            trySyncPaid(existing);
+            existing = finePaymentMapper.findLatestByRecord(recordId);
+            if (existing != null && "PAID".equals(existing.getStatus())) {
+                throw new BusinessException("该笔罚金已结清，请刷新页面查看");
+            }
+        }
         FinePayment order;
         if (existing != null && "UNPAID".equals(existing.getStatus())) {
             order = existing;
@@ -148,8 +158,76 @@ public class FinePaymentService {
         return order.getOutTradeNo();
     }
 
+    /**
+     * 我的缴费记录：对仍处于待支付的支付宝订单做一次主动查单补偿。
+     * 解决"支付宝已付款但同步回跳未到达（用户关掉收银台标签页、手机关闭、弱网）导致页面状态不刷新"的问题。
+     */
     public List<FinePayment> listMy() {
-        return finePaymentMapper.findByUser(requireLogin().getId());
+        Long userId = requireLogin().getId();
+        LocalDateTime since = LocalDateTime.now().minusHours(24);
+        List<FinePayment> list = finePaymentMapper.findByUser(userId);
+        boolean changed = false;
+        for (FinePayment p : list) {
+            if (p.getStatus() != null && "UNPAID".equals(p.getStatus()) && CHANNEL_ALIPAY.equals(p.getChannel())
+                    && p.getCreatedAt() != null && p.getCreatedAt().isAfter(since)) {
+                if (trySyncPaid(p)) {
+                    changed = true;
+                }
+            }
+        }
+        return changed ? finePaymentMapper.findByUser(userId) : list;
+    }
+
+    /**
+     * 定时对账补偿：每 2 分钟扫描近 24 小时仍待支付的支付宝沙箱订单并主动查单，
+     * 即使前端从未回跳/刷新，已付款订单也会在后台被正确置为已支付
+     */
+    @Scheduled(initialDelay = 30_000, fixedDelay = 120_000)
+    public void reconcilePendingPayments() {
+        try {
+            List<FinePayment> pending = finePaymentMapper.findPendingAlipay(LocalDateTime.now().minusHours(24), 20);
+            for (FinePayment p : pending) {
+                trySyncPaid(p);
+            }
+        } catch (Exception e) {
+            log.warn("定时对账扫描失败：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * 主动查单：订单已支付（TRADE_SUCCESS / TRADE_FINISHED）且金额一致时置为 PAID。
+     * 查不到交易（ACQ.TRADE_NOT_EXIST）或网络异常时保持原状态，不影响业务返回。
+     */
+    private boolean trySyncPaid(FinePayment order) {
+        if (order == null || !"UNPAID".equals(order.getStatus()) || !CHANNEL_ALIPAY.equals(order.getChannel())) {
+            return false;
+        }
+        try {
+            Map<String, Object> query = alipaySandboxClient.queryTrade(order.getOutTradeNo());
+            if (!"10000".equals(query.get("code"))) {
+                return false;
+            }
+            String tradeStatus = String.valueOf(query.get("tradeStatus"));
+            if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
+                return false;
+            }
+            BigDecimal paid = new BigDecimal(String.valueOf(query.get("totalAmount")));
+            if (paid.compareTo(order.getAmount()) != 0) {
+                log.warn("对账金额不一致，忽略自动确认：outTradeNo={} orderAmount={} paid={}",
+                        order.getOutTradeNo(), order.getAmount(), paid);
+                return false;
+            }
+            String tradeNo = String.valueOf(query.get("tradeNo"));
+            int updated = finePaymentMapper.markPaid(order.getOutTradeNo(), tradeNo);
+            if (updated > 0) {
+                log.info("主动查单确认支付成功：outTradeNo={} tradeNo={} amount={}",
+                        order.getOutTradeNo(), tradeNo, order.getAmount());
+                return true;
+            }
+        } catch (Exception e) {
+            log.warn("主动查单失败（保持待支付，稍后重试）：outTradeNo={} 原因：{}", order.getOutTradeNo(), e.getMessage());
+        }
+        return false;
     }
 
     public Map<String, Object> financeOverview() {
