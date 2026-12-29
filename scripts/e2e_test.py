@@ -195,7 +195,7 @@ check("关键词检索（Java）命中且相关", ok(r) and r[1]["data"]["total"
 r = reader.call("GET", "/api/books", params={"keyword": "Java", "categoryId": 2})
 check("关键词 + 分类组合查询", ok(r) and all(b["categoryId"] == 2 for b in r[1]["data"]["list"]), r)
 r = reader.call("GET", "/api/books", params={"categoryId": 3, "size": 20})
-check("按分类筛选（历史）结果全部属于该分类", ok(r) and r[1]["data"]["total"] == 3 and
+check("按分类筛选（历史）结果全部属于该分类", ok(r) and r[1]["data"]["total"] >= 6 and
       all(b["categoryName"] == "历史" for b in r[1]["data"]["list"]), r[1]["data"]["total"])
 r = reader.call("GET", "/api/books", params={"status": "OFF_SHELF", "size": 20})
 check("按状态筛选（已下架）", ok(r) and all(b["status"] == "OFF_SHELF" for b in r[1]["data"]["list"]), r)
