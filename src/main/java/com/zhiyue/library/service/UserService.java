@@ -12,6 +12,7 @@ import com.zhiyue.library.util.Valid;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Set;
@@ -103,8 +104,13 @@ public class UserService {
         return userMapper.findById(id);
     }
 
+    /**
+     * 删除用户：锁定用户行后再统计借阅记录并删除，与并发借阅（同样 FOR UPDATE 锁用户行）串行化，
+     * 避免“校验时无借阅、删除时刚好新增借阅记录”导致外键冲突落到通用错误提示。
+     */
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
-        User existing = userMapper.findById(id);
+        User existing = userMapper.findByIdForUpdate(id);
         if (existing == null) {
             throw new BusinessException(404, "用户不存在");
         }

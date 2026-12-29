@@ -2,6 +2,8 @@ package com.zhiyue.library.common;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -19,6 +21,10 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /** 与 application.properties 的 app.upload-max-size 保持同一来源，提示文案不再写死 5MB */
+    @Value("${app.upload-max-size:5242880}")
+    private long uploadMaxSize;
+
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Result<Void>> handleBusiness(BusinessException e) {
         log.warn("业务异常：{}", e.getMessage());
@@ -29,7 +35,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Result<Void>> handleUploadSize(MaxUploadSizeExceededException e) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(Result.fail(413, "上传文件过大，单个文件不能超过 5MB"));
+                .body(Result.fail(413, "上传文件过大，单个文件不能超过 " + humanSize(uploadMaxSize)));
+    }
+
+    private String humanSize(long bytes) {
+        long mb = bytes / (1024 * 1024);
+        if (mb > 0 && bytes % (1024 * 1024) == 0) {
+            return mb + "MB";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1fMB", bytes / 1048576.0);
     }
 
     @ExceptionHandler({MissingServletRequestParameterException.class,
@@ -38,6 +52,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<Void>> handleBadRequest(Exception e) {
         log.warn("请求参数错误：{}", e.getMessage());
         return ResponseEntity.badRequest().body(Result.fail(400, "请求参数格式不正确"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Result<Void>> handleDataIntegrity(DataIntegrityViolationException e) {
+        String detail = e.getMostSpecificCause() == null ? "" : String.valueOf(e.getMostSpecificCause().getMessage());
+        log.warn("数据完整性约束冲突：{}", detail);
+        return ResponseEntity.badRequest()
+                .body(Result.fail(400, "数据存在关联引用或唯一性冲突，请刷新后重试"));
     }
 
     @ExceptionHandler(Exception.class)

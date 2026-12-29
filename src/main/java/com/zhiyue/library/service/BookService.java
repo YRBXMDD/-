@@ -9,7 +9,9 @@ import com.zhiyue.library.mapper.BookMapper;
 import com.zhiyue.library.mapper.BorrowMapper;
 import com.zhiyue.library.mapper.CategoryMapper;
 import com.zhiyue.library.util.Valid;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -30,13 +32,15 @@ public class BookService {
     private final CategoryMapper categoryMapper;
     private final BorrowMapper borrowMapper;
     private final CacheService cacheService;
+    private final UploadService uploadService;
 
     public BookService(BookMapper bookMapper, CategoryMapper categoryMapper,
-                       BorrowMapper borrowMapper, CacheService cacheService) {
+                       BorrowMapper borrowMapper, CacheService cacheService, UploadService uploadService) {
         this.bookMapper = bookMapper;
         this.categoryMapper = categoryMapper;
         this.borrowMapper = borrowMapper;
         this.cacheService = cacheService;
+        this.uploadService = uploadService;
     }
 
     public PageResult<Book> page(String keyword, Long categoryId, String status, Boolean availableOnly,
@@ -91,13 +95,19 @@ public class BookService {
         book.setAvailableStock(book.getTotalStock());
         book.setBorrowCount(0);
         book.setStatus(req.getStatus() == null ? "ON_SHELF" : normalizeStatus(req.getStatus()));
-        bookMapper.insert(book);
+        try {
+            bookMapper.insert(book);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("该 ISBN 已存在：" + book.getIsbn());
+        }
         evictCaches();
         return bookMapper.findById(book.getId());
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public Book update(Long id, Book req) {
-        Book existing = bookMapper.findById(id);
+        // 锁定图书行后再计算在借数量与可借库存，避免并发借还导致快照过期
+        Book existing = bookMapper.findByIdForUpdate(id);
         if (existing == null) {
             throw new BusinessException(404, "图书不存在");
         }
@@ -111,13 +121,22 @@ public class BookService {
             throw new BusinessException("总库存不能小于当前借出数量（" + borrowed + " 册）");
         }
         book.setAvailableStock(book.getTotalStock() - borrowed);
-        bookMapper.update(book);
+        try {
+            bookMapper.update(book);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("该 ISBN 已存在：" + book.getIsbn());
+        }
+        if (existing.getCoverUrl() != null && !existing.getCoverUrl().equals(book.getCoverUrl())) {
+            // 事务提交后再清理旧封面文件，避免回滚造成页面引用失效的图片
+            uploadService.deleteByUrlAfterCommit(existing.getCoverUrl());
+        }
         evictCaches();
         return bookMapper.findById(id);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
-        Book existing = bookMapper.findById(id);
+        Book existing = bookMapper.findByIdForUpdate(id);
         if (existing == null) {
             throw new BusinessException(404, "图书不存在");
         }
@@ -125,6 +144,7 @@ public class BookService {
             throw new BusinessException("该图书存在借阅记录，无法删除，可将其状态改为“已下架”");
         }
         bookMapper.deleteById(id);
+        uploadService.deleteByUrlAfterCommit(existing.getCoverUrl());
         evictCaches();
     }
 
@@ -142,8 +162,10 @@ public class BookService {
     }
 
     public void evictCaches() {
-        cacheService.evictByPrefix("books:");
-        cacheService.evict("categories:all", "dashboard:stats");
+        cacheService.evictAfterCommit(() -> {
+            cacheService.evictByPrefix("books:");
+            cacheService.evict("categories:all", "dashboard:stats");
+        });
     }
 
     private void applyRequest(Book book, Book req, boolean creating) {

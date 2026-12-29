@@ -17,6 +17,11 @@
         SELECT <include refid="cols"/> FROM book_category c WHERE c.id = #{id}
     </select>
 
+    <select id="findByIdForUpdate" resultType="Category">
+        SELECT id, name, code, description, sort_order, created_at, updated_at
+        FROM book_category WHERE id = #{id} FOR UPDATE
+    </select>
+
     <select id="findByName" resultType="Category">
         SELECT <include refid="cols"/> FROM book_category c WHERE c.name = #{name}
     </select>

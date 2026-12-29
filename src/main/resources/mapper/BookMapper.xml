@@ -56,6 +56,14 @@
         WHERE b.id = #{id}
     </select>
 
+    <!-- 仅锁 book 单行，不联表，避免额外锁定 book_category -->
+    <select id="findByIdForUpdate" resultType="Book">
+        SELECT id, isbn, title, author, publisher, publish_date, category_id, price,
+               total_stock, available_stock, cover_url, description, status, borrow_count,
+               created_at, updated_at
+        FROM book WHERE id = #{id} FOR UPDATE
+    </select>
+
     <select id="findByIsbn" resultType="Book">
         SELECT <include refid="bookCols"/>
         FROM book b

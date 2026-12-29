@@ -185,7 +185,7 @@
         const cls = 'cover ' + (sizeClass || '');
         const url = book.coverUrl || book.bookCover;
         if (url) {
-            return '<div class="' + cls + '"><img src="' + esc(resolveAsset(url)) + '" alt="' + esc(book.title || book.bookTitle || '封面') + '" onerror="this.remove()"></div>';
+            return '<div class="' + cls + '"><img src="' + esc(resolveAsset(url)) + '" alt="' + esc(book.title || book.bookTitle || '封面') + '"></div>';
         }
         const ch = String(book.title || book.bookTitle || '书').trim().charAt(0) || '书';
         return '<div class="' + cls + '" style="' + coverStyle(book.title || book.bookTitle) + '">' + esc(ch) + '</div>';
@@ -324,6 +324,15 @@
     function deburr(value) {
         return String(value || '').trim();
     }
+
+    // 封面等图片加载失败时移除节点，回退到占位样式。
+    // 使用捕获阶段监听替代原 <img onerror="..."> 内联处理器，满足 CSP script-src 'self'。
+    document.addEventListener('error', function (ev) {
+        const target = ev.target;
+        if (target && target.tagName === 'IMG') {
+            target.remove();
+        }
+    }, true);
 
     window.UI = {
         icon: icon, esc: esc, fmtDate: fmtDate, fmtDateTime: fmtDateTime, money: money,

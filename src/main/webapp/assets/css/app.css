@@ -26,6 +26,8 @@
     --radius: 16px;
     --shadow-sm: 0 1px 2px rgba(28, 42, 39, .04), 0 2px 8px rgba(28, 42, 39, .04);
     --shadow-md: 0 12px 34px rgba(28, 42, 39, .1);
+    --shadow-hover: 0 10px 28px rgba(28, 42, 39, .1);
+    --gold: #b88436;
     --font: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
     --serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
 }
@@ -36,7 +38,12 @@ body {
     font-family: var(--font);
     font-size: 14px;
     color: var(--ink);
-    background: var(--bg);
+    background-color: var(--bg);
+    background-image:
+        radial-gradient(circle at 1px 1px, rgba(14, 122, 103, .055) 1px, transparent 0),
+        radial-gradient(1200px 600px at 8% -12%, rgba(255, 255, 255, .8), transparent 62%);
+    background-size: 26px 26px, 100% 100%;
+    background-attachment: fixed;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
 }
@@ -533,4 +540,116 @@ table.table tbody tr:last-child td { border-bottom: none; }
     .page-head { flex-direction: column; align-items: flex-start; }
     .book-detail { flex-direction: column; align-items: center; text-align: center; }
     .book-detail .stock-line, .book-detail .actions { justify-content: center; }
+}
+
+/* ============================================================
+   视觉精修层：书卷风质感升级（仅样式，不改结构与交互）
+   ============================================================ */
+
+/* 排印：标题竖标 + 衬线品牌字 + 数字等宽对齐 */
+.page-head h1 { padding-left: 12px; border-left: 3px solid var(--primary); border-radius: 2px; }
+.topbar-title h2 { letter-spacing: .01em; }
+.auth-hero h1, .greeting h2, .brand-logo b, .side-brand b { letter-spacing: .04em; text-shadow: 0 1px 0 rgba(0, 0, 0, .08); }
+.stat-value, .greet-chip b, .cat-foot b, .hot-count, .page-btn, .cell-mono { font-variant-numeric: tabular-nums; }
+
+/* 登录页：纸页斜纹 + 卡片顶部高光 + 演示账号微动效 */
+.auth-brand {
+    background:
+        linear-gradient(152deg, #0c2722 0%, #0d5448 52%, #128470 100%),
+        repeating-linear-gradient(135deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 18px);
+}
+.auth-card { position: relative; overflow: hidden; border-color: #e4dfd3; box-shadow: 0 18px 46px rgba(28, 42, 39, .11), 0 2px 6px rgba(28, 42, 39, .04); }
+.auth-card::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, #0b6556, #1aa88d 62%, var(--gold)); }
+.auth-tabs button.active { border: 1px solid rgba(14, 122, 103, .08); }
+.demo-chip { transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.demo-chip:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(14, 122, 103, .1); }
+
+/* 按钮：立体渐变 + 按压反馈 */
+.btn { transition: transform .14s ease, box-shadow .16s ease, background .16s ease, border-color .16s ease; }
+.btn-primary {
+    background: linear-gradient(180deg, #15917b 0%, #0e7a67 56%, #0b6556 100%);
+    border-color: rgba(8, 80, 68, .3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 4px 12px rgba(14, 122, 103, .24);
+}
+.btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 8px 18px rgba(14, 122, 103, .3); }
+.btn-primary:active:not(:disabled), .btn:not(:disabled):active { transform: translateY(0); box-shadow: none; }
+.btn-ghost:hover:not(:disabled), .btn-soft:hover:not(:disabled), .btn-danger:hover:not(:disabled), .btn-amber:hover:not(:disabled) { transform: translateY(-1px); }
+
+/* 侧边栏与顶栏：微光木质层次 */
+.sidebar {
+    background:
+        radial-gradient(420px 280px at 18% 0%, rgba(26, 168, 141, .13), transparent 65%),
+        linear-gradient(180deg, #11201c 0%, #142923 100%);
+}
+.nav-item.active { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+.nav-item.active::before { box-shadow: 0 0 10px rgba(63, 208, 180, .65); }
+.side-user { background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .05); }
+.topbar { background: rgba(248, 247, 242, .88); box-shadow: 0 1px 0 rgba(14, 122, 103, .05); }
+
+/* 卡片 / 筛选条 / 徽章：更干净的边界与柔和悬停 */
+.card, .filters { transition: border-color .2s ease, box-shadow .2s ease; }
+.card:hover { border-color: #d8e2dc; box-shadow: var(--shadow-hover); }
+.badge { border: 1px solid rgba(28, 42, 39, .07); border: 1px solid color-mix(in srgb, currentColor 16%, transparent); }
+
+/* 表格：悬停行左侧墨绿细标 */
+table.table th { letter-spacing: .03em; }
+table.table tbody tr { transition: background .14s ease; }
+table.table tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--primary); }
+
+/* 图书封面：书脊高光与实体投影 */
+.cover { box-shadow: 0 4px 10px rgba(28, 42, 39, .2), inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.cover::after {
+    content: ""; position: absolute; inset: 0 0 0 4px; pointer-events: none;
+    background: linear-gradient(90deg, rgba(255, 255, 255, .22), transparent 26%, transparent 78%, rgba(0, 0, 0, .12));
+}
+.cover-lg { box-shadow: 0 14px 30px rgba(28, 42, 39, .24), inset 0 0 0 1px rgba(255, 255, 255, .16); }
+
+/* 看板：暖金光晕 + 斜纹 + 指标卡顶部彩条 + 榜单前三色 */
+.greeting {
+    background:
+        linear-gradient(120deg, #0e2a24 0%, #0d5f51 58%, #118570 100%),
+        repeating-linear-gradient(135deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 20px);
+}
+.greet-chip { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
+.greet-chip.alert { background: rgba(191, 59, 44, .2); border-color: rgba(255, 201, 184, .28); }
+.stat-card { position: relative; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.stat-card::before {
+    content: ""; position: absolute; top: 0; left: 18px; right: 18px; height: 2px;
+    border-radius: 0 0 2px 2px; background: var(--primary); opacity: .75;
+}
+.stat-card:has(.stat-icon.green)::before { background: var(--green); }
+.stat-card:has(.stat-icon.blue)::before { background: var(--blue); }
+.stat-card:has(.stat-icon.amber)::before { background: var(--amber); }
+.stat-card:has(.stat-icon.red)::before { background: var(--red); }
+.stat-card:hover { transform: translateY(-2px); border-color: #d8e2dc; box-shadow: var(--shadow-hover); }
+.hot-item:nth-child(1) .rank.top { color: #c58a20; }
+.hot-item:nth-child(2) .rank.top { color: #8d9aa5; }
+.hot-item:nth-child(3) .rank.top { color: #b47549; }
+.hot-bar i { background: linear-gradient(90deg, #1aa88d, #0e7a67 72%, #0b6556); box-shadow: 0 0 8px rgba(26, 168, 141, .28); }
+
+/* 分类卡片：细微内高光 */
+.cat-card { box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, .7); }
+.cat-card:hover { border-color: #bfd5cd; box-shadow: var(--shadow-hover), inset 0 1px 0 rgba(255, 255, 255, .8); }
+
+/* 弹窗与 Toast：毛玻璃遮罩 + 分区线 + 左侧状态条 */
+.modal-mask { background: rgba(12, 28, 24, .48); backdrop-filter: blur(3px); }
+.modal-head { padding-bottom: 14px; border-bottom: 1px solid var(--line-soft); }
+.modal-body { padding-top: 16px; }
+.modal-foot { border-top: 1px solid var(--line-soft); }
+.toast { position: relative; overflow: hidden; padding-left: 18px; }
+.toast::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--green); }
+.toast.error::after { background: var(--red); }
+.toast.warn::after { background: var(--amber); }
+
+/* 可访问性与低动效偏好 */
+:focus-visible { outline: 2px solid rgba(14, 122, 103, .55); outline-offset: 2px; }
+.input:focus-visible, .btn:focus-visible, .page-btn:focus-visible, .nav-item:focus-visible { outline: none; }
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+@media (max-width: 820px) {
+    .stat-card { padding: 13px 14px; }
+    .stat-value { font-size: 21px; }
+    .greeting { border-radius: 16px; }
+    .greet-chip { flex: 1; min-width: 88px; }
 }

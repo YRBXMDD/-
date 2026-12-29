@@ -1,8 +1,12 @@
 package com.zhiyue.library.service;
 
 import com.zhiyue.library.common.BusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -24,6 +28,8 @@ import java.util.UUID;
 @Service
 public class UploadService {
 
+    private static final Logger log = LoggerFactory.getLogger(UploadService.class);
+    private static final String URL_PREFIX = "/uploads/";
     private static final Set<String> ALLOWED_EXT = Set.of("jpg", "jpeg", "png", "gif", "webp");
 
     @Value("${app.upload-dir}")
@@ -74,6 +80,46 @@ public class UploadService {
         result.put("originalName", original);
         result.put("size", file.getSize());
         return result;
+    }
+
+    /**
+     * 删除不再使用的封面文件（替换封面、删除图书时调用），避免上传目录孤儿文件堆积。
+     * 安全约束：仅接受 /uploads/ 开头的系统路径，归一化后必须仍位于上传目录内；
+     * 若当前处于事务中则延迟到事务提交后执行，避免事务回滚后文件已被删除；失败只记告警不影响业务。
+     */
+    public void deleteByUrlAfterCommit(String url) {
+        if (url == null || !url.startsWith(URL_PREFIX)) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteQuietly(url);
+                }
+            });
+        } else {
+            deleteQuietly(url);
+        }
+    }
+
+    private void deleteQuietly(String url) {
+        String relative = url.substring(URL_PREFIX.length());
+        if (relative.isEmpty() || relative.contains("..")) {
+            return;
+        }
+        try {
+            Path base = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path target = base.resolve(relative).normalize();
+            if (!target.startsWith(base) || target.equals(base)) {
+                return;
+            }
+            if (Files.deleteIfExists(target)) {
+                log.info("已清理不再使用的封面文件：{}", url);
+            }
+        } catch (IOException e) {
+            log.warn("清理封面文件失败：{}，原因：{}", url, e.getMessage());
+        }
     }
 
     private boolean matchesMagic(MultipartFile file, String ext) {

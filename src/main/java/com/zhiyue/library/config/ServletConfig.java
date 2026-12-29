@@ -1,7 +1,11 @@
 package com.zhiyue.library.config;
 
+import com.zhiyue.library.filter.CsrfFilter;
+import com.zhiyue.library.filter.SecurityHeadersFilter;
 import jakarta.servlet.Filter;
 import jakarta.servlet.MultipartConfigElement;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRegistration;
 import org.springframework.web.filter.CharacterEncodingFilter;
 import org.springframework.web.servlet.support.AbstractAnnotationConfigDispatcherServletInitializer;
@@ -35,7 +39,16 @@ public class ServletConfig extends AbstractAnnotationConfigDispatcherServletInit
 
     @Override
     protected Filter[] getServletFilters() {
-        return new Filter[]{new CharacterEncodingFilter("UTF-8", true)};
+        // 顺序：安全响应头 → UTF-8 编码 → CSRF 同源校验
+        return new Filter[]{new SecurityHeadersFilter(), new CharacterEncodingFilter("UTF-8", true), new CsrfFilter()};
+    }
+
+    @Override
+    public void onStartup(ServletContext servletContext) throws ServletException {
+        super.onStartup(servletContext);
+        // 会话 Cookie 加 SameSite=Lax，阻断跨站表单/链接携带 JSESSIONID
+        servletContext.getSessionCookieConfig().setAttribute("SameSite", "Lax");
+        servletContext.getSessionCookieConfig().setHttpOnly(true);
     }
 
     @Override

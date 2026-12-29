@@ -12,6 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -114,6 +116,23 @@ public class CacheService {
             }
         } catch (Exception e) {
             markFailure("批量删除", e);
+        }
+    }
+
+    /**
+     * 在当前事务提交后执行缓存失效；无事务时立即执行。
+     * 避免事务未提交时提前清缓存，导致并发读回填旧值，或事务回滚后白清缓存。
+     */
+    public void evictAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
         }
     }
 

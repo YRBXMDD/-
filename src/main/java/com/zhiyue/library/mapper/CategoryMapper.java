@@ -11,6 +11,9 @@ public interface CategoryMapper {
 
     Category findById(@Param("id") Long id);
 
+    /** 删除前锁定分类行，与并发的图书新增（外键引用）串行化 */
+    Category findByIdForUpdate(@Param("id") Long id);
+
     Category findByName(@Param("name") String name);
 
     Category findByCode(@Param("code") String code);

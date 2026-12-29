@@ -6,7 +6,9 @@ import com.zhiyue.library.entity.Category;
 import com.zhiyue.library.mapper.BookMapper;
 import com.zhiyue.library.mapper.CategoryMapper;
 import com.zhiyue.library.util.Valid;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.regex.Pattern;
@@ -54,8 +56,12 @@ public class CategoryService {
         if (categoryMapper.findByCode(category.getCode()) != null) {
             throw new BusinessException("分类编码已存在");
         }
-        categoryMapper.insert(category);
-        evict();
+        try {
+            categoryMapper.insert(category);
+        } catch (DuplicateKeyException e) {
+            throw duplicateCategory(e);
+        }
+        evict(false);
         return categoryMapper.findById(category.getId());
     }
 
@@ -78,14 +84,22 @@ public class CategoryService {
         category.setCode(code);
         category.setDescription(limit(req.getDescription(), 200));
         category.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
-        categoryMapper.update(category);
-        evict();
-        cacheService.evictByPrefix("books:");
+        try {
+            categoryMapper.update(category);
+        } catch (DuplicateKeyException e) {
+            throw duplicateCategory(e);
+        }
+        evict(true);
         return categoryMapper.findById(id);
     }
 
+    /**
+     * 删除分类：锁定分类行后再统计图书数量并删除，与并发新增图书串行化，
+     * 避免校验通过后被并发插入图书引用，导致外键冲突落到通用错误提示。
+     */
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
-        Category category = categoryMapper.findById(id);
+        Category category = categoryMapper.findByIdForUpdate(id);
         if (category == null) {
             throw new BusinessException(404, "分类不存在");
         }
@@ -94,8 +108,12 @@ public class CategoryService {
             throw new BusinessException("该分类下还有 " + bookCount + " 种图书，无法删除");
         }
         categoryMapper.deleteById(id);
-        evict();
-        cacheService.evictByPrefix("books:");
+        evict(true);
+    }
+
+    private BusinessException duplicateCategory(DuplicateKeyException e) {
+        String cause = e.getMostSpecificCause() == null ? "" : String.valueOf(e.getMostSpecificCause().getMessage());
+        return new BusinessException(cause.contains("uk_category_code") ? "分类编码已存在" : "分类名称已存在");
     }
 
     private String normalizeCode(String code) {
@@ -117,7 +135,12 @@ public class CategoryService {
         return t.isEmpty() ? null : t;
     }
 
-    private void evict() {
-        cacheService.evict(CACHE_KEY);
+    private void evict(boolean booksAffected) {
+        cacheService.evictAfterCommit(() -> {
+            cacheService.evict(CACHE_KEY);
+            if (booksAffected) {
+                cacheService.evictByPrefix("books:");
+            }
+        });
     }
 }

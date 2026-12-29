@@ -216,7 +216,9 @@ public class BorrowService {
     }
 
     private void evictCaches() {
-        cacheService.evictByPrefix("books:");
-        cacheService.evict("dashboard:stats");
+        cacheService.evictAfterCommit(() -> {
+            cacheService.evictByPrefix("books:");
+            cacheService.evict("dashboard:stats");
+        });
     }
 }

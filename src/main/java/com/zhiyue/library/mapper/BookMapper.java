@@ -23,6 +23,9 @@ public interface BookMapper {
 
     Book findById(@Param("id") Long id);
 
+    /** 行级锁读取图书，用于编辑 / 删除时防止与并发借还造成库存快照过期 */
+    Book findByIdForUpdate(@Param("id") Long id);
+
     Book findByIsbn(@Param("isbn") String isbn);
 
     int insert(Book book);

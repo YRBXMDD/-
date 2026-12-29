@@ -22,6 +22,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.PropertySource;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import com.zhiyue.library.util.WebUtils;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -50,7 +52,7 @@ import java.time.format.DateTimeFormatter;
 @EnableScheduling
 @EnableAsync
 @PropertySource("classpath:application.properties")
-public class AppConfig {
+public class AppConfig implements InitializingBean {
 
     public static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     public static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -74,6 +76,16 @@ public class AppConfig {
     private int redisDatabase;
     @Value("${redis.timeout-ms:2000}")
     private long redisTimeoutMs;
+
+    @Value("${app.trust-proxy:false}")
+    private boolean trustProxy;
+    @Value("${app.trusted-proxies:}")
+    private String trustedProxies;
+
+    @Override
+    public void afterPropertiesSet() {
+        WebUtils.configure(trustProxy, trustedProxies);
+    }
 
     @Bean
     public static PropertySourcesPlaceholderConfigurer propertySourcesPlaceholderConfigurer() {
