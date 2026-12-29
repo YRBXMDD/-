@@ -713,8 +713,23 @@
         }
         if (!order) return;
         if (order.payUrl) {
-            toast('正在跳转支付宝沙箱收银台…');
-            window.location.href = order.payUrl;
+            modal({
+                title: '前往支付宝沙箱收银台',
+                size: 'sm',
+                body: '<div class="pay-box pay-box-alipay">' +
+                    '<div class="pay-amount">¥' + money(order.amount) + '</div>' +
+                    '<p class="pay-desc">《' + esc(rec.bookTitle || order.bookTitle || '') + '》逾期罚金</p>' +
+                    '<p class="pay-tip">商户订单号：' + esc(order.outTradeNo) + '</p>' +
+                    '<p class="pay-tip">即将在新窗口打开支付宝沙箱收银台（RSA2 加签）。请使用沙箱买家账号完成付款，支付成功后将自动回跳并确认订单。</p>' +
+                    '</div>',
+                footer: '<button type="button" class="btn btn-ghost" data-act="cancel">取消</button>' +
+                    '<a class="btn btn-primary" href="' + esc(order.payUrl) + '" target="_blank" rel="noopener" data-act="alipay-go">' + icon('shield', 15) + '前往支付</a>',
+                onMount: function (el, close) {
+                    el.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                    const go = el.querySelector('[data-act="alipay-go"]');
+                    if (go) go.addEventListener('click', function () { close(); });
+                }
+            });
             return;
         }
         modal({

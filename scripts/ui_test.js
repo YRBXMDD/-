@@ -213,12 +213,20 @@ function check(name, cond, detail) {
         await payBtn.click();
         await page.waitForSelector('.pay-box', { timeout: 10000 });
         await sleep(250);
-        check('模拟收银台弹窗展示待缴金额', (await page.locator('.pay-amount').innerText()).includes('¥'));
+        check('缴费收银台弹窗展示待缴金额', (await page.locator('.pay-amount').innerText()).includes('¥'));
         await shot('21-fine-pay.png');
-        await page.click('.modal [data-act="pay"]');
-        await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 });
-        await sleep(900);
-        check('模拟支付成功后罚金状态变为“已结清”', (await page.locator('#my-table').innerText()).includes('已结清'));
+        const isAlipay = (await page.locator('.pay-box-alipay').count()) > 0;
+        if (isAlipay) {
+            const href = await page.locator('.modal [data-act="alipay-go"]').getAttribute('href');
+            check('支付宝沙箱收银台弹窗携带 RSA2 签名支付链接', href.startsWith('https://openapi-sandbox.dl.alipaydev.com/gateway.do?') && href.includes('sign='));
+            await page.click('.modal [data-act="cancel"]');
+            await sleep(250);
+        } else {
+            await page.click('.modal [data-act="pay"]');
+            await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 });
+            await sleep(900);
+            check('模拟支付成功后罚金状态变为“已结清”', (await page.locator('#my-table').innerText()).includes('已结清'));
+        }
     }
 
     // 13. 读者访问管理员路由被重定向

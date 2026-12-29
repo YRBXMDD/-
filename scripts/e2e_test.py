@@ -564,24 +564,41 @@ r = reader.call("GET", "/api/borrows/my", params={"size": 100})
 my_records = r[1]["data"]["list"] if ok(r) else []
 fine_rec = next((x for x in my_records if float(x.get("fine") or 0) > 0 and x.get("status") == "RETURNED"), None)
 check("我的借阅中存在已归还且有罚金的记录", fine_rec is not None, my_records[:1])
+paid_via_mock = False
 if fine_rec:
     r = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
-    check("创建罚金缴费单成功（未配置支付宝沙箱时自动走本地模拟收银台）",
-          ok(r) and r[1]["data"]["channel"] == "MOCK" and r[1]["data"]["mock"] is True
-          and abs(float(r[1]["data"]["amount"]) - float(fine_rec["fine"])) < 0.001, r)
-    out_no = r[1]["data"]["outTradeNo"] if ok(r) else None
+    ok_order = ok(r) and abs(float(r[1]["data"]["amount"]) - float(fine_rec["fine"])) < 0.001
+    channel = r[1]["data"]["channel"] if ok_order else ""
+    check("创建罚金缴费单成功（支付宝沙箱或本地模拟收银台自动选择）",
+          ok_order and channel in ("MOCK", "ALIPAY_SANDBOX"), r)
+    out_no = r[1]["data"]["outTradeNo"] if ok_order else None
     if out_no:
         r2 = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
         check("重复创建缴费单复用同一待支付订单（幂等）", ok(r2) and r2[1]["data"]["outTradeNo"] == out_no, r2)
-        r = reader.call("POST", "/api/fines/mock-confirm", body={"outTradeNo": out_no})
-        check("模拟收银台确认支付成功并写入交易号",
-              ok(r) and r[1]["data"]["status"] == "PAID" and (r[1]["data"]["tradeNo"] or "").startswith("MOCK")
-              and r[1]["data"]["paidAt"], r)
-        r = reader.call("GET", "/api/fines/my")
-        check("我的缴费记录可查出已支付订单",
-              ok(r) and any(p["outTradeNo"] == out_no and p["status"] == "PAID" for p in r[1]["data"]), r[1]["data"] if ok(r) else r)
-        r = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
-        check("已结清的罚金不可重复缴纳", r[0] == 400 and "已结清" in msg(r), r)
+        if channel == "MOCK":
+            check("未配置支付宝沙箱时返回本地模拟收银台标记", r[1]["data"]["mock"] is True, r[1]["data"])
+            r = reader.call("POST", "/api/fines/mock-confirm", body={"outTradeNo": out_no})
+            paid_via_mock = ok(r)
+            check("模拟收银台确认支付成功并写入交易号",
+                  ok(r) and r[1]["data"]["status"] == "PAID" and (r[1]["data"]["tradeNo"] or "").startswith("MOCK")
+                  and r[1]["data"]["paidAt"], r)
+            r = reader.call("GET", "/api/fines/my")
+            check("我的缴费记录可查出已支付订单",
+                  ok(r) and any(p["outTradeNo"] == out_no and p["status"] == "PAID" for p in r[1]["data"]), r[1]["data"] if ok(r) else r)
+            r = reader.call("POST", "/api/fines/%d/pay" % fine_rec["id"])
+            check("已结清的罚金不可重复缴纳", r[0] == 400 and "已结清" in msg(r), r)
+        else:
+            check("配置支付宝沙箱后返回带 RSA2 签名的收银台地址",
+                  r[1]["data"]["mock"] is False and str(r[1]["data"].get("payUrl", "")).startswith(
+                      "https://openapi-sandbox.dl.alipaydev.com/gateway.do?") and "sign=" in r[1]["data"]["payUrl"],
+                  str(r[1]["data"].get("payUrl", ""))[:90])
+            r = reader.call("GET", "/api/fines/my")
+            check("我的缴费记录可查出待支付订单",
+                  ok(r) and any(p["outTradeNo"] == out_no and p["status"] == "UNPAID" for p in r[1]["data"]), r[1]["data"] if ok(r) else r)
+            # 未付款时访问沙箱同步回跳地址：应 302 回 paid=0 且订单仍为待支付（不误判成功）
+            req = urllib.request.Request(BASE + "/api/fines/alipay/return?out_trade_no=" + out_no)
+            resp = urllib.request.urlopen(req, timeout=20)
+            check("未支付时回跳确认不会误置已支付", resp.geturl().find("paid=0") >= 0, resp.geturl())
 r = admin.call("POST", "/api/fines/12/pay")
 check("只能为本人借阅记录缴纳罚金（管理员代缴他人记录被拒）", r[0] == 403, r)
 # 9.2 AI 图书助手：仅校验参数（不在自动化脚本中调用真实大模型，避免网络与费用波动）
@@ -599,8 +616,13 @@ if ok(r):
           all(k in d for k in ["calls", "successRate", "avgMs", "maxMs", "hourly", "modules", "slowActions", "finance"])
           and len(d.get("hourly", [])) == 24 and d["calls"] >= 10,
           {k: d.get(k) for k in ["calls", "successRate", "avgMs", "finance"]})
-    check("运行监控统计到已收罚金（笔数与金额）",
-          d.get("finance", {}).get("paidCount", 0) >= 1 and float(d["finance"].get("paidAmount", 0)) >= 1.0, d.get("finance"))
+    fin = d.get("finance", {})
+    if paid_via_mock:
+        check("运行监控统计到已收罚金（笔数与金额）",
+              fin.get("paidCount", 0) >= 1 and float(fin.get("paidAmount", 0)) >= 1.0, fin)
+    else:
+        check("运行监控返回罚金汇总字段（支付宝沙箱模式下无已结清订单时为 0）",
+              "paidCount" in fin and "paidAmount" in fin and float(fin.get("paidAmount", -1)) >= 0, fin)
 else:
     check("获取运行监控数据", False, r)
 
