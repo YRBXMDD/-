@@ -4,10 +4,11 @@
     <property name="LOG_HOME" value="${LOG_DIR:-${user.home}/library-logs}"/>
     <property name="PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
 
+    <!-- Windows 控制台默认代码页为 GBK，控制台输出使用 GBK 避免中文乱码；日志文件仍使用 UTF-8 -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
             <pattern>${PATTERN}</pattern>
-            <charset>UTF-8</charset>
+            <charset>GBK</charset>
         </encoder>
     </appender>
 
