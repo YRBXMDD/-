@@ -66,6 +66,7 @@
             '    <div><b>知阅</b><span>ZHIYUE LIBRARY</span></div>' +
             '  </div>' +
             '  <div class="auth-hero">' +
+            '    <div class="auth-kicker">Zhiyue Library · 智慧馆藏</div>' +
             '    <h1>让每一本书，<br>都被认真阅读。</h1>' +
             '    <p>知阅图书借阅管理系统，用清晰高效的借阅流程连接读者与馆藏，让查找、借阅、归还与数据洞察都变得简单从容。</p>' +
             '    <div class="feature-list">' +
@@ -74,11 +75,13 @@
             '      <div class="feature-item"><div class="feature-ic">' + icon('shield', 17) + '</div><span>角色权限控制与全链路操作日志</span></div>' +
             '      <div class="feature-item"><div class="feature-ic">' + icon('chart', 17) + '</div><span>Redis 缓存加速与可视化数据看板</span></div>' +
             '    </div>' +
+            '    <div class="auth-quote">「书卷多情似故人，晨昏忧乐每相亲。」</div>' +
             '  </div>' +
             '  <div class="auth-meta">泉州职业技术大学 · 软件体系结构与架构技术实训 · 知阅项目组</div>' +
             '</section>' +
             '<section class="auth-panel">' +
             '  <div class="auth-card">' +
+            '    <div class="auth-eyebrow">Zhiyue Library</div>' +
             '    <h2>' + (isLogin ? '欢迎回来' : '创建读者账号') + '</h2>' +
             '    <p class="auth-desc">' + (isLogin ? '登录后即可开始借阅图书、管理馆藏与查看数据看板。' : '只需一分钟完成注册，开启你的阅读之旅。') + '</p>' +
             '    <div class="auth-tabs">' +
