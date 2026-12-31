@@ -95,7 +95,7 @@ library-ssm/
 │   ├── docx/                            可直接提交的 Word 版本文档（01~10 共 10 份）
 │   └── screenshots/                     系统实际运行截图（Edge 自动化截取）
 ├── scripts/
-│   ├── e2e_test.py                      接口全流程自动化测试（126 项断言，详见 e2e.log）
+│   ├── e2e_test.py                      接口全流程自动化测试（129 项断言，详见 e2e.log）
 │   ├── ui_test.js                       前端界面自动化测试（Playwright + Edge，38 项）
 │   └── bench.py                         接口性能基准脚本（热点/冷查询/混合对比）
 └── src/main/
@@ -180,7 +180,7 @@ cd scripts && npm install
 ZHIYUE_EDGE_PATH="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" npm run test:ui
 ```
 
-最近一次测试结果：**单元测试 47 / 47 通过（2026-12-31 复核后重新执行）；接口测试 126 / 126、界面测试 38 / 38（均为 2026-12-29 回归结果，最新代码部署后需复测）**，详情见 [`docs/06-测试报告.md`](docs/06-测试报告.md)。
+最近一次测试结果：**单元测试 47 / 47 通过；接口测试 129 / 129、界面测试 38 / 38（2026-12-31 部署新 WAR 并重置演示数据后复测通过）**，详情见 [`docs/06-测试报告.md`](docs/06-测试报告.md)。
 
 ---
 
