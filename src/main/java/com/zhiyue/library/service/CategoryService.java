@@ -2,6 +2,7 @@ package com.zhiyue.library.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.zhiyue.library.common.BusinessException;
+import com.zhiyue.library.dto.CategorySaveRequest;
 import com.zhiyue.library.entity.Category;
 import com.zhiyue.library.mapper.BookMapper;
 import com.zhiyue.library.mapper.CategoryMapper;
@@ -43,12 +44,15 @@ public class CategoryService {
         return list;
     }
 
-    public Category create(Category req) {
+    public Category create(CategorySaveRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         Category category = new Category();
         category.setName(Valid.requireText(req.getName(), "分类名称", 2, 20));
         category.setCode(normalizeCode(req.getCode()));
         category.setDescription(limit(req.getDescription(), 200));
-        category.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
+        category.setSortOrder(normalizeSortOrder(req.getSortOrder()));
 
         if (categoryMapper.findByName(category.getName()) != null) {
             throw new BusinessException("分类名称已存在");
@@ -65,7 +69,10 @@ public class CategoryService {
         return categoryMapper.findById(category.getId());
     }
 
-    public Category update(Long id, Category req) {
+    public Category update(Long id, CategorySaveRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         Category category = categoryMapper.findById(id);
         if (category == null) {
             throw new BusinessException(404, "分类不存在");
@@ -83,7 +90,7 @@ public class CategoryService {
         category.setName(name);
         category.setCode(code);
         category.setDescription(limit(req.getDescription(), 200));
-        category.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
+        category.setSortOrder(normalizeSortOrder(req.getSortOrder()));
         try {
             categoryMapper.update(category);
         } catch (DuplicateKeyException e) {
@@ -124,6 +131,13 @@ public class CategoryService {
         return c;
     }
 
+    /** 排序值范围校验，避免负数依赖数据库 CHECK 后被统一转成“关联引用冲突”这类误导提示 */
+    private Integer normalizeSortOrder(Integer sortOrder) {
+        int value = sortOrder == null ? 0 : sortOrder;
+        Valid.check(value >= 0 && value <= 9999, "排序值需为 0~9999 的整数");
+        return value;
+    }
+
     private String limit(String text, int max) {
         if (text == null) {
             return null;
@@ -137,7 +151,7 @@ public class CategoryService {
 
     private void evict(boolean booksAffected) {
         cacheService.evictAfterCommit(() -> {
-            cacheService.evict(CACHE_KEY);
+            cacheService.evict(CACHE_KEY, "dashboard:stats");
             if (booksAffected) {
                 cacheService.evictByPrefix("books:");
             }

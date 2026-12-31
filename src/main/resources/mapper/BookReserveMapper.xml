@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.zhiyue.library.mapper.BookReserveMapper">
+
+    <sql id="cols">
+        r.id, r.user_id, r.book_id, r.status, r.created_at, r.expires_at, r.fulfilled_at,
+        u.username, u.real_name, b.title AS book_title, b.isbn AS book_isbn,
+        b.author AS book_author, b.cover_url AS book_cover
+    </sql>
+
+    <sql id="from">
+        FROM book_reserve r
+        JOIN sys_user u ON r.user_id = u.id
+        JOIN book b ON r.book_id = b.id
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO book_reserve (user_id, book_id, status, created_at, expires_at)
+        VALUES (#{userId}, #{bookId}, 'WAITING', NOW(), #{expiresAt})
+    </insert>
+
+    <select id="findById" resultType="BookReserve">
+        SELECT <include refid="cols"/> <include refid="from"/> WHERE r.id = #{id}
+    </select>
+
+    <select id="findActiveByUserAndBook" resultType="BookReserve">
+        SELECT <include refid="cols"/> <include refid="from"/>
+        WHERE r.user_id = #{userId} AND r.book_id = #{bookId}
+          AND r.status = 'WAITING' AND r.expires_at &gt; NOW()
+        LIMIT 1
+    </select>
+
+    <select id="findByUser" resultType="BookReserve">
+        SELECT <include refid="cols"/> <include refid="from"/>
+        WHERE r.user_id = #{userId}
+        ORDER BY r.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findAllForAdmin" resultType="BookReserve">
+        SELECT <include refid="cols"/> <include refid="from"/>
+        ORDER BY r.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findFirstActiveByBook" resultType="BookReserve">
+        SELECT <include refid="cols"/> <include refid="from"/>
+        WHERE r.book_id = #{bookId} AND r.status = 'WAITING' AND r.expires_at &gt; NOW()
+        ORDER BY r.created_at ASC, r.id ASC
+        LIMIT 1
+    </select>
+
+    <select id="countActiveByBook" resultType="long">
+        SELECT COUNT(*) FROM book_reserve
+        WHERE book_id = #{bookId} AND status = 'WAITING' AND expires_at &gt; NOW()
+    </select>
+
+    <update id="updateStatus">
+        UPDATE book_reserve
+        SET status = #{status},
+            fulfilled_at = CASE WHEN #{status} = 'FULFILLED' THEN NOW() ELSE fulfilled_at END
+        WHERE id = #{id} AND status = 'WAITING' AND expires_at &gt; NOW()
+    </update>
+
+    <update id="expireWaiting">
+        UPDATE book_reserve SET status = 'EXPIRED'
+        WHERE status = 'WAITING' AND expires_at &lt; #{now}
+    </update>
+
+    <update id="expireByUserAndBook">
+        UPDATE book_reserve SET status = 'EXPIRED'
+        WHERE user_id = #{userId} AND book_id = #{bookId}
+          AND status = 'WAITING' AND expires_at &lt;= #{now}
+    </update>
+</mapper>

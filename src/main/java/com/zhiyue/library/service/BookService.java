@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.zhiyue.library.common.BusinessException;
 import com.zhiyue.library.common.PageResult;
 import com.zhiyue.library.common.PageUtils;
+import com.zhiyue.library.dto.BookSaveRequest;
 import com.zhiyue.library.entity.Book;
 import com.zhiyue.library.mapper.BookMapper;
 import com.zhiyue.library.mapper.BorrowMapper;
@@ -27,6 +28,9 @@ public class BookService {
     private static final Set<String> STATUSES = Set.of("ON_SHELF", "OFF_SHELF");
     private static final Set<String> SORTS = Set.of("newest", "hot", "title", "stock");
     private static final Pattern ISBN_PATTERN = Pattern.compile("^[0-9Xx-]{10,20}$");
+    /** 封面地址白名单：仅接受上传接口生成的 /uploads/yyyyMM/32位十六进制.ext，避免任意路径写入与误删他人封面 */
+    private static final Pattern COVER_URL_PATTERN =
+            Pattern.compile("^/uploads/\\d{6}/[0-9a-f]{32}\\.(jpg|jpeg|png|gif|webp)$");
 
     private final BookMapper bookMapper;
     private final CategoryMapper categoryMapper;
@@ -89,7 +93,7 @@ public class BookService {
         return book;
     }
 
-    public Book create(Book req) {
+    public Book create(BookSaveRequest req) {
         Book book = new Book();
         applyRequest(book, req, true);
         book.setAvailableStock(book.getTotalStock());
@@ -105,7 +109,7 @@ public class BookService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public Book update(Long id, Book req) {
+    public Book update(Long id, BookSaveRequest req) {
         // 锁定图书行后再计算在借数量与可借库存，避免并发借还导致快照过期
         Book existing = bookMapper.findByIdForUpdate(id);
         if (existing == null) {
@@ -168,7 +172,7 @@ public class BookService {
         });
     }
 
-    private void applyRequest(Book book, Book req, boolean creating) {
+    private void applyRequest(Book book, BookSaveRequest req, boolean creating) {
         if (req == null) {
             throw new BusinessException("请求内容不能为空");
         }
@@ -197,8 +201,20 @@ public class BookService {
         book.setCategoryId(req.getCategoryId());
         book.setPrice(price.setScale(2, java.math.RoundingMode.HALF_UP));
         book.setTotalStock(req.getTotalStock());
-        book.setCoverUrl(limit(req.getCoverUrl(), 255, "封面地址"));
+        book.setCoverUrl(normalizeCoverUrl(req.getCoverUrl()));
         book.setDescription(limit(req.getDescription(), 2000, "图书简介"));
+    }
+
+    /** 封面地址只允许为空（无封面）或上传接口返回的系统路径，防止写入任意 URL / 路径 */
+    private String normalizeCoverUrl(String coverUrl) {
+        String url = limit(coverUrl, 255, "封面地址");
+        if (url == null) {
+            return null;
+        }
+        if (!COVER_URL_PATTERN.matcher(url).matches()) {
+            throw new BusinessException("封面地址不合法，请通过封面上传接口重新上传");
+        }
+        return url;
     }
 
     private String normalizeStatus(String status) {

@@ -48,13 +48,16 @@ public class UserService {
     }
 
     public User create(UserSaveRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         String username = Valid.username(req.getUsername());
         String password = Valid.password(req.getPassword());
         String realName = Valid.requireText(req.getRealName(), "姓名", 2, 20);
         String phone = Valid.optionalPhone(req.getPhone());
         String email = Valid.optionalEmail(req.getEmail());
         String role = normalizeRole(req.getRole());
-        Integer status = req.getStatus() == null ? 1 : (req.getStatus() == 0 ? 0 : 1);
+        Integer status = normalizeStatus(req.getStatus(), 1);
 
         if (userMapper.findByUsername(username) != null) {
             throw new BusinessException("用户名已存在");
@@ -76,6 +79,9 @@ public class UserService {
     }
 
     public User update(Long id, UserSaveRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         User existing = userMapper.findById(id);
         if (existing == null) {
             throw new BusinessException(404, "用户不存在");
@@ -84,7 +90,7 @@ public class UserService {
         String phone = Valid.optionalPhone(req.getPhone());
         String email = Valid.optionalEmail(req.getEmail());
         String role = req.getRole() == null ? existing.getRole() : normalizeRole(req.getRole());
-        Integer status = req.getStatus() == null ? existing.getStatus() : (req.getStatus() == 0 ? 0 : 1);
+        Integer status = normalizeStatus(req.getStatus(), existing.getStatus());
 
         if (id.equals(UserContext.userId())) {
             if (!existing.getRole().equals(role)) {
@@ -93,6 +99,11 @@ public class UserService {
             if (!existing.getStatus().equals(status)) {
                 throw new BusinessException("不能禁用当前登录账号");
             }
+        }
+        if ("ADMIN".equals(existing.getRole())
+                && (!"ADMIN".equals(role) || status == null || status != 1)
+                && userMapper.countEnabledByRole("ADMIN") <= 1) {
+            throw new BusinessException("系统至少需要保留一名启用状态的管理员");
         }
 
         existing.setRealName(realName);
@@ -120,6 +131,9 @@ public class UserService {
         if (borrowMapper.countByUser(id) > 0) {
             throw new BusinessException("该用户存在借阅记录，无法删除，建议改为禁用账号");
         }
+        if (userMapper.countReferences(id) > 0) {
+            throw new BusinessException("该用户存在缴费单、预约或消息记录，无法删除，建议改为禁用账号");
+        }
         userMapper.deleteById(id);
     }
 
@@ -138,5 +152,16 @@ public class UserService {
             throw new BusinessException("角色只能为 ADMIN 或 READER");
         }
         return r;
+    }
+
+    /** 状态仅允许 0（禁用）/ 1（启用），避免 status=2 之类的非法值被静默当作启用 */
+    private Integer normalizeStatus(Integer status, Integer defaultValue) {
+        if (status == null) {
+            return defaultValue;
+        }
+        if (status != 0 && status != 1) {
+            throw new BusinessException("状态只能为 0（禁用）或 1（启用）");
+        }
+        return status;
     }
 }

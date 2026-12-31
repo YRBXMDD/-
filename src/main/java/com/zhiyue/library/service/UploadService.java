@@ -9,6 +9,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -124,16 +125,23 @@ public class UploadService {
 
     private boolean matchesMagic(MultipartFile file, String ext) {
         byte[] head = new byte[12];
-        int read;
+        int read = 0;
         try (InputStream in = file.getInputStream()) {
-            read = in.read(head);
+            // InputStream.read 不保证一次读满，循环读取避免合法 webp 被误判
+            while (read < head.length) {
+                int n = in.read(head, read, head.length - read);
+                if (n < 0) {
+                    break;
+                }
+                read += n;
+            }
         } catch (IOException e) {
             return false;
         }
         if (read < 4) {
             return false;
         }
-        return switch (ext) {
+        boolean magicMatches = switch (ext) {
             case "jpg", "jpeg" -> (head[0] & 0xFF) == 0xFF && (head[1] & 0xFF) == 0xD8 && (head[2] & 0xFF) == 0xFF;
             case "png" -> (head[0] & 0xFF) == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47;
             case "gif" -> head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8';
@@ -141,5 +149,18 @@ public class UploadService {
                     && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P';
             default -> false;
         };
+        if (!magicMatches) {
+            return false;
+        }
+        // JDK ImageIO 支持 jpg/png/gif 的完整解码校验，拦截仅伪造文件头的图片；webp 仅做 RIFF/WEBP 头校验
+        if ("webp".equals(ext)) {
+            return true;
+        }
+        try (InputStream in = file.getInputStream()) {
+            return ImageIO.read(in) != null;
+        } catch (IOException | RuntimeException e) {
+            log.warn("图片解码校验失败：{}", e.getMessage());
+            return false;
+        }
     }
 }

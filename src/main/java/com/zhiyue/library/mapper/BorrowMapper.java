@@ -14,6 +14,14 @@ public interface BorrowMapper {
 
     BorrowRecord findById(@Param("id") Long id);
 
+    /** 行级锁读取借阅记录，用于缴费单创建时串行化同一记录的并发下单 */
+    BorrowRecord findByIdForUpdate(@Param("id") Long id);
+
+    /** 查询即将到期的在借记录（due_date 在 [today, due] 之间） */
+    List<BorrowRecord> findDueSoon(@Param("today") LocalDate today, @Param("due") LocalDate due);
+
+    List<BorrowRecord> findAllForExport();
+
     List<BorrowRecord> findPage(@Param("keyword") String keyword,
                                 @Param("status") String status,
                                 @Param("userId") Long userId,

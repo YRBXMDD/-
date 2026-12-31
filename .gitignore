@@ -5,6 +5,7 @@ target/
 logs/
 .DS_Store
 node_modules/
+__pycache__/
 
 # 本地私密配置（密钥不入库）
 src/main/resources/secret.properties

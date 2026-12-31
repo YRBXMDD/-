@@ -30,6 +30,9 @@ public class AuthService {
 
     /** 注册：默认角色为 READER，密码使用 BCrypt 加密存储 */
     public User register(RegisterRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         String username = Valid.username(req.getUsername());
         String password = Valid.password(req.getPassword());
         Valid.check(req.getConfirmPassword() != null && password.equals(req.getConfirmPassword()),
@@ -83,6 +86,12 @@ public class AuthService {
         return user;
     }
 
+    /** 获取密码哈希快照：登录时绑定到会话，密码变更后由拦截器使旧会话失效（避免 Controller 直接访问 Mapper） */
+    public String passwordHash(Long userId) {
+        User user = userMapper.findById(userId);
+        return user == null ? null : user.getPassword();
+    }
+
     public User getById(Long userId) {
         User user = userMapper.findById(userId);
         if (user == null) {
@@ -93,6 +102,9 @@ public class AuthService {
     }
 
     public User updateProfile(Long userId, ProfileUpdateRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         User user = getById(userId);
         user.setRealName(Valid.requireText(req.getRealName(), "姓名", 2, 20));
         user.setPhone(Valid.optionalPhone(req.getPhone()));
@@ -102,6 +114,9 @@ public class AuthService {
     }
 
     public void changePassword(Long userId, PasswordUpdateRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         User user = userMapper.findById(userId);
         if (user == null) {
             throw new BusinessException(404, "用户不存在");

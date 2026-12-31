@@ -24,6 +24,8 @@ public interface FinePaymentMapper {
 
     List<FinePayment> findByUser(@Param("userId") Long userId);
 
+    List<FinePayment> findAllForExport();
+
     Map<String, Object> financeOverview();
 
     /** 指定时间之后创建、仍未支付的支付宝沙箱缴费单（用于对账补偿 / 定时同步） */

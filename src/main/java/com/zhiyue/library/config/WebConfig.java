@@ -35,6 +35,8 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Value("${app.upload-dir}")
     private String uploadDir;
+    @Value("${app.security.force-password-change:false}")
+    private boolean forcePasswordChange;
 
     public WebConfig(ObjectMapper objectMapper, UserMapper userMapper) {
         this.objectMapper = objectMapper;
@@ -52,9 +54,9 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new AuthInterceptor(objectMapper, userMapper))
+        registry.addInterceptor(new AuthInterceptor(objectMapper, userMapper, forcePasswordChange))
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/login", "/api/auth/register",
+                .excludePathPatterns("/api/auth/login", "/api/auth/register", "/api/auth/captcha",
                         "/api/fines/alipay/return", "/api/fines/alipay/notify");
     }
 

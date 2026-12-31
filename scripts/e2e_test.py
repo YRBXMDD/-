@@ -5,6 +5,7 @@
 用法：python scripts/e2e_test.py
 """
 import json
+import os
 import sys
 import time
 import threading
@@ -49,14 +50,14 @@ class Client:
                     break
         return clone
 
-    def call(self, method, path, params=None, body=None, raw_body=None, content_type=None):
+    def call(self, method, path, params=None, body=None, raw_body=None, content_type=None, extra_headers=None):
         url = BASE + path
         if params:
             clean = {k: v for k, v in params.items() if v is not None and v != ""}
             if clean:
                 url += "?" + urllib.parse.urlencode(clean)
         data = None
-        headers = {}
+        headers = dict(extra_headers or {})
         if self.cookie_header:
             headers["Cookie"] = self.cookie_header
         if raw_body is not None:
@@ -100,6 +101,27 @@ def msg(resp):
     return resp[1].get("message") if isinstance(resp[1], dict) else str(resp[1])[:120]
 
 
+# 服务端需以 CAPTCHA_TEST_KEY=zhiyue-e2e-local（或 -Dapp.captcha.test-key=zhiyue-e2e-local）启动，
+# 验证码接口才会返回题目文本；该测试密钥默认关闭，生产/公网部署必须保持为空。
+CAPTCHA_TEST_KEY = os.environ.get("ZHIYUE_CAPTCHA_TEST_KEY", "zhiyue-e2e-local")
+
+
+def register_with_captcha(client, payload):
+    """先获取图形验证码题目，计算答案后提交注册（测试密钥仅本地演示环境有效）"""
+    import re
+    cap = client.call("GET", "/api/auth/captcha",
+                      extra_headers={"X-Captcha-Test-Key": CAPTCHA_TEST_KEY})
+    if not ok(cap):
+        return cap
+    question = cap[1]["data"].get("question", "")
+    if not question:
+        print("[WARN] 验证码接口未返回题目：请确认服务端已设置 CAPTCHA_TEST_KEY=" + CAPTCHA_TEST_KEY)
+    match = re.match(r"(\d+)\s*\+\s*(\d+)", question)
+    body = dict(payload)
+    body["captcha"] = str(int(match.group(1)) + int(match.group(2))) if match else ""
+    return client.call("POST", "/api/auth/register", body=body)
+
+
 def add_days(d, n):
     y, m, dd = [int(x) for x in d.split("-")]
     from datetime import timedelta
@@ -126,8 +148,8 @@ def run_concurrent(clients, method, path, body=None):
 
 # 1x1 PNG
 PNG_BYTES = bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
-    "0000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+    "0000000c49444154789c6378b2bf1d0004b5022be58763900000000049454e44ae426082"
 )
 
 anon = Client()
@@ -316,21 +338,27 @@ for rec in borrowed:
     else:
         check("归还《%s》" % rec["bookTitle"], False, rr)
 
-# 5.6 并发重复借阅：同一用户同时借同一本书，只允许成功一次，库存只扣 1
-book1_before = reader.call("GET", "/api/books/1")[1]["data"]
-results = run_concurrent([reader.clone_session(), reader.clone_session()], "POST", "/api/borrows", body={"bookId": 1})
-successes = [x for x in results if ok(x)]
-failures = [x for x in results if x[0] == 400]
-check("并发重复借阅仅一次成功", len(successes) == 1 and len(failures) == 1, [(x[0], msg(x)) for x in results])
-time.sleep(0.2)
-book1_after = reader.call("GET", "/api/books/1")[1]["data"]
-check("并发借阅后库存只扣减 1 册", book1_after["availableStock"] == book1_before["availableStock"] - 1,
-      (book1_before["availableStock"], book1_after["availableStock"]))
-if successes:
-    rec = successes[0][1]["data"]
-    rr = reader.call("POST", "/api/borrows/%d/return" % rec["id"])
-    restocked = reader.call("GET", "/api/books/1")[1]["data"]["availableStock"]
-    check("并发借阅成功记录可正常归还并恢复库存", ok(rr) and restocked == book1_before["availableStock"], rr)
+# 5.6 并发重复借阅：同一用户同时借同一本书，只允许成功一次，库存只扣 1（动态选取可借图书，不依赖固定 ID）
+avail = reader.call("GET", "/api/books", params={"availableOnly": "true", "size": 100})[1]["data"]["list"]
+candidate = next((b for b in avail if b["id"] not in active_book_ids and b["availableStock"] > 1), None)
+check("并发借阅测试准备：存在可借图书", candidate is not None)
+if candidate:
+    concurrent_book_id = candidate["id"]
+    book1_before = reader.call("GET", "/api/books/%d" % concurrent_book_id)[1]["data"]
+    results = run_concurrent([reader.clone_session(), reader.clone_session()], "POST", "/api/borrows",
+                             body={"bookId": concurrent_book_id})
+    successes = [x for x in results if ok(x)]
+    failures = [x for x in results if x[0] == 400]
+    check("并发重复借阅仅一次成功", len(successes) == 1 and len(failures) == 1, [(x[0], msg(x)) for x in results])
+    time.sleep(0.2)
+    book1_after = reader.call("GET", "/api/books/%d" % concurrent_book_id)[1]["data"]
+    check("并发借阅后库存只扣减 1 册", book1_after["availableStock"] == book1_before["availableStock"] - 1,
+          (book1_before["availableStock"], book1_after["availableStock"]))
+    if successes:
+        rec = successes[0][1]["data"]
+        rr = reader.call("POST", "/api/borrows/%d/return" % rec["id"])
+        restocked = reader.call("GET", "/api/books/%d" % concurrent_book_id)[1]["data"]["availableStock"]
+        check("并发借阅成功记录可正常归还并恢复库存", ok(rr) and restocked == book1_before["availableStock"], rr)
 
 # ============ 六、管理员：分类 / 图书 / 上传 / 用户 / 日志 / 看板 ============
 print("\n[六] 管理员业务功能")
@@ -398,15 +426,22 @@ if book_id:
     check("删除无借阅记录的图书", ok(r), r)
     r = admin.call("GET", "/api/books/%d" % book_id)
     check("删除后查询详情返回 404", r[0] == 404, r)
-r = admin.call("DELETE", "/api/books/1")
-check("存在借阅记录的图书禁止删除", r[0] == 400 and "借阅记录" in msg(r), r)
+borrowed_sample = admin.call("GET", "/api/borrows", params={"status": "BORROWED", "size": 1})[1]["data"]["list"]
+if borrowed_sample:
+    borrowed_book_id = borrowed_sample[0]["bookId"]
+    r = admin.call("DELETE", "/api/books/%d" % borrowed_book_id)
+    check("存在借阅记录的图书禁止删除", r[0] == 400 and "借阅记录" in msg(r), r)
 
-# 库存下限校验：book 5 当前有 1 册在借（总库存 4、可借 3），把总库存改为 0 应失败
-r = admin.call("PUT", "/api/books/5", body={
-    "title": "深入理解Java虚拟机（第3版）", "author": "周志明", "isbn": "9787111617280", "categoryId": 2,
-    "totalStock": 0, "status": "ON_SHELF", "price": 129.00
-})
-check("总库存小于在借数量时被拒绝", r[0] == 400 and "总库存" in msg(r), r)
+    # 库存下限校验：把存在在借记录的图书总库存改为 0 应失败
+    book_detail = admin.call("GET", "/api/books/%d" % borrowed_book_id)[1]["data"]
+    r = admin.call("PUT", "/api/books/%d" % borrowed_book_id, body={
+        "title": book_detail["title"], "author": book_detail["author"], "isbn": book_detail["isbn"],
+        "categoryId": book_detail["categoryId"], "totalStock": 0,
+        "status": book_detail["status"], "price": book_detail["price"]
+    })
+    check("总库存小于在借数量时被拒绝", r[0] == 400 and "总库存" in msg(r), r)
+else:
+    check("库存下限校验准备：存在在借记录", False)
 
 # 6.3 用户管理
 uname = "e2euser" + ts
@@ -460,9 +495,14 @@ if sess_id:
 else:
     check("会话权限测试账号创建失败", False, r)
 
-r = admin.call("DELETE", "/api/users/2")
-check("存在借阅记录的用户禁止删除", r[0] == 400 and "借阅记录" in msg(r), r)
-r = admin.call("DELETE", "/api/users/1")
+borrowed_user_sample = admin.call("GET", "/api/borrows", params={"status": "BORROWED", "size": 1})[1]["data"]["list"]
+if borrowed_user_sample:
+    r = admin.call("DELETE", "/api/users/%d" % borrowed_user_sample[0]["userId"])
+    check("存在借阅记录的用户禁止删除", r[0] == 400 and "借阅记录" in msg(r), r)
+else:
+    check("用户删除保护准备：存在在借记录", False)
+admin_id = admin.call("GET", "/api/auth/me")[1]["data"]["id"]
+r = admin.call("DELETE", "/api/users/%d" % admin_id)
 check("不能删除当前登录账号", r[0] == 400, r)
 
 # 6.4 管理员借阅列表与代还
@@ -512,12 +552,14 @@ r = admin.call("GET", "/api/books", params={"page": 1, "size": 2})
 # ============ 七、注册 / 个人中心 / 修改密码 / 退出 ============
 print("\n[七] 注册、个人中心与退出")
 new_name = "selfreg" + ts
-reg = anon.call("POST", "/api/auth/register", body={"username": new_name, "password": "abc123456", "confirmPassword": "abc123456",
-                                                    "realName": "自助注册" + ts, "phone": "13700001111", "email": "self@test.com"})
+reg = register_with_captcha(anon, {"username": new_name, "password": "abc123456", "confirmPassword": "abc123456",
+                                   "realName": "自助注册" + ts, "phone": "13700001111", "email": "self@test.com"})
 check("新用户注册成功", ok(reg) and reg[1]["data"]["role"] == "READER", reg)
 r = anon.call("POST", "/api/auth/register", body={"username": new_name, "password": "abc123456", "confirmPassword": "abc123456", "realName": "重复"})
+check("缺少/错误验证码注册被拒绝", r[0] == 400 and ("验证码" in msg(r)), r)
+r = register_with_captcha(anon, {"username": new_name, "password": "abc123456", "confirmPassword": "abc123456", "realName": "重复"})
 check("重复用户名注册被拒绝", r[0] == 400 and "已被注册" in msg(r), r)
-r = anon.call("POST", "/api/auth/register", body={"username": "bad" + ts, "password": "abc123456", "confirmPassword": "abc999999", "realName": "密码不一致"})
+r = register_with_captcha(anon, {"username": "bad" + ts, "password": "abc123456", "confirmPassword": "abc999999", "realName": "密码不一致"})
 check("两次密码不一致校验", r[0] == 400 and "不一致" in msg(r), r)
 self_client = Client()
 r = self_client.call("POST", "/api/auth/login", body={"username": new_name, "password": "abc123456"})
@@ -542,7 +584,7 @@ if ok(r) and r[1]["data"]["list"]:
 
 # 7.1 登录失败限流（用户名 + IP 维度）
 lock_name = "lock" + ts
-anon.call("POST", "/api/auth/register", body={"username": lock_name, "password": "abc123456", "confirmPassword": "abc123456", "realName": "限流测试"})
+register_with_captcha(anon, {"username": lock_name, "password": "abc123456", "confirmPassword": "abc123456", "realName": "限流测试"})
 lc = Client()
 wrong_results = [lc.call("POST", "/api/auth/login", body={"username": lock_name, "password": "wrongpwd"}) for _ in range(5)]
 check("连续 5 次密码错误均提示用户名或密码错误", all(x[0] == 400 and "用户名或密码错误" in msg(x) for x in wrong_results),
@@ -599,8 +641,14 @@ if fine_rec:
             req = urllib.request.Request(BASE + "/api/fines/alipay/return?out_trade_no=" + out_no)
             resp = urllib.request.urlopen(req, timeout=20)
             check("未支付时回跳确认不会误置已支付", resp.geturl().find("paid=0") >= 0, resp.geturl())
-r = admin.call("POST", "/api/fines/12/pay")
-check("只能为本人借阅记录缴纳罚金（管理员代缴他人记录被拒）", r[0] == 403, r)
+# 动态选取他人的已归还罚金记录，验证管理员也不能代缴
+other_fine_rows = admin.call("GET", "/api/borrows", params={"status": "RETURNED", "size": 100})[1]["data"]["list"]
+other_fine = next((x for x in other_fine_rows
+                   if x["username"] != "reader" and float(x.get("fine") or 0) > 0), None)
+check("缴费越权测试准备：存在他人罚金记录", other_fine is not None)
+if other_fine:
+    r = admin.call("POST", "/api/fines/%d/pay" % other_fine["id"])
+    check("只能为本人借阅记录缴纳罚金（管理员代缴他人记录被拒）", r[0] == 403, r)
 # 9.2 AI 图书助手：仅校验参数（不在自动化脚本中调用真实大模型，避免网络与费用波动）
 r = reader.call("POST", "/api/ai/chat", body={"message": "  "})
 check("AI 助手空消息校验返回 400", r[0] == 400 and "请输入" in msg(r), r)

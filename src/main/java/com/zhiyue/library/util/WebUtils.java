@@ -36,6 +36,29 @@ public final class WebUtils {
         }
     }
 
+    /**
+     * 获取去掉上下文路径后的应用内路径（始终以 / 开头）。
+     * 约定：Filter / 拦截器 / 切面统一用本方法做路径匹配，避免部署为 /library 等
+     * 非 ROOT 上下文时 getRequestURI() 以 /library 开头导致 "/api/" 前缀判断失效。
+     */
+    public static String pathWithinApp(HttpServletRequest request) {
+        if (request == null) {
+            return "";
+        }
+        String uri = request.getRequestURI();
+        if (uri == null || uri.isEmpty()) {
+            return "";
+        }
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            uri = uri.substring(contextPath.length());
+        }
+        if (uri.isEmpty()) {
+            return "/";
+        }
+        return uri.charAt(0) == '/' ? uri : "/" + uri;
+    }
+
     /** 获取客户端 IP：可信代理场景下解析转发头，否则直接使用 remoteAddr */
     public static String clientIp(HttpServletRequest request) {
         if (request == null) {

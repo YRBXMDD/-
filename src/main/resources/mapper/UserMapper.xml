@@ -52,16 +52,15 @@
         VALUES (#{username}, #{password}, #{realName}, #{phone}, #{email}, #{role}, #{status}, #{avatar}, NOW(), NOW())
     </insert>
 
+    <!-- 全量更新：允许管理员把手机号 / 邮箱清空（旧写法 <if test="phone != null"> 会跳过 null，导致无法清空） -->
     <update id="update">
         UPDATE sys_user
-        <set>
-            <if test="realName != null">real_name = #{realName},</if>
-            <if test="phone != null">phone = #{phone},</if>
-            <if test="email != null">email = #{email},</if>
-            <if test="role != null">role = #{role},</if>
-            <if test="status != null">status = #{status},</if>
+        SET real_name = #{realName},
+            phone = #{phone},
+            email = #{email},
+            role = #{role},
+            status = #{status},
             updated_at = NOW()
-        </set>
         WHERE id = #{id}
     </update>
 
@@ -81,5 +80,16 @@
 
     <select id="countAll" resultType="long">
         SELECT COUNT(*) FROM sys_user
+    </select>
+
+    <select id="countEnabledByRole" resultType="long">
+        SELECT COUNT(*) FROM sys_user WHERE role = #{role} AND status = 1
+    </select>
+
+    <select id="countReferences" resultType="long">
+        SELECT
+            (SELECT COUNT(*) FROM fine_payment WHERE user_id = #{id}) +
+            (SELECT COUNT(*) FROM book_reserve WHERE user_id = #{id}) +
+            (SELECT COUNT(*) FROM sys_notify WHERE user_id = #{id}) AS cnt
     </select>
 </mapper>

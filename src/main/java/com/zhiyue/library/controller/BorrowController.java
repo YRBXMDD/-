@@ -2,6 +2,7 @@ package com.zhiyue.library.controller;
 
 import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.annotation.RequireRole;
+import com.zhiyue.library.common.BusinessException;
 import com.zhiyue.library.common.PageResult;
 import com.zhiyue.library.common.Result;
 import com.zhiyue.library.dto.BorrowRequest;
@@ -31,6 +32,9 @@ public class BorrowController {
     @PostMapping
     @LogOperation(module = "借阅管理", action = "借阅图书")
     public Result<BorrowRecord> borrow(@RequestBody BorrowRequest req) {
+        if (req == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         return Result.ok("借阅成功", borrowService.borrow(req.getBookId()));
     }
 

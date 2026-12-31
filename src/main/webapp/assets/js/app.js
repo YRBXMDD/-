@@ -15,7 +15,8 @@
         categories: [],
         route: '',
         routeParams: {},
-        meta: null
+        meta: null,
+        unreadCount: 0
     };
 
     const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
@@ -87,6 +88,10 @@
             (isLogin ? loginFormHtml() : registerFormHtml()) +
             '  </div>' +
             '</section>';
+        if (!isLogin) {
+            root.querySelector('[data-captcha-img]').addEventListener('click', loadCaptcha);
+            loadCaptcha();
+        }
 
         root.querySelectorAll('[data-tab]').forEach(function (btn) {
             btn.addEventListener('click', function () {
@@ -151,6 +156,11 @@
             '  <div class="field"><label for="reg-password">密码<span class="req">*</span></label><input class="input" id="reg-password" type="password" placeholder="6~20 位"></div>' +
             '  <div class="field"><label for="reg-confirm">确认密码<span class="req">*</span></label><input class="input" id="reg-confirm" type="password" placeholder="再次输入密码"></div>' +
             '</div>' +
+            '<div class="field"><label for="reg-captcha">验证码<span class="req">*</span></label>' +
+            '  <div style="display:flex;gap:10px;align-items:center;">' +
+            '    <input class="input" id="reg-captcha" placeholder="请输入右侧计算结果" maxlength="4">' +
+            '    <img data-captcha-img alt="点击刷新验证码" title="点击刷新验证码" style="height:40px;width:120px;cursor:pointer;border-radius:6px;border:1px solid var(--line,#d9e2dd);">' +
+            '  </div></div>' +
             '<div class="form-error hidden" id="reg-error"></div>' +
             '<button type="submit" class="btn btn-primary btn-block" style="height:44px;margin-top:4px;" id="reg-submit">' + icon('check', 16) + '<span>注 册</span></button>' +
             '<div class="auth-foot">已有账号？<a data-goto-login>返回登录</a></div>' +
@@ -193,6 +203,17 @@
         }
     }
 
+    async function loadCaptcha() {
+        const img = document.querySelector('[data-captcha-img]');
+        if (!img) return;
+        try {
+            const res = await API.get('/auth/captcha', null, {silentAuth: true});
+            img.src = res.data.image;
+        } catch (err) {
+            toast('验证码加载失败，请刷新页面', 'warn');
+        }
+    }
+
     async function submitRegister(form) {
         const payload = {
             username: form.querySelector('#reg-username').value.trim(),
@@ -200,14 +221,15 @@
             phone: form.querySelector('#reg-phone').value.trim(),
             email: form.querySelector('#reg-email').value.trim(),
             password: form.querySelector('#reg-password').value,
-            confirmPassword: form.querySelector('#reg-confirm').value
+            confirmPassword: form.querySelector('#reg-confirm').value,
+            captcha: form.querySelector('#reg-captcha').value.trim()
         };
         const errEl = form.querySelector('#reg-error');
         const btn = form.querySelector('#reg-submit');
         const normal = btn.innerHTML;
         errEl.classList.add('hidden');
-        if (!payload.username || !payload.realName || !payload.password) {
-            errEl.textContent = '请填写用户名、姓名和密码';
+        if (!payload.username || !payload.realName || !payload.password || !payload.captcha) {
+            errEl.textContent = '请填写用户名、姓名、密码和验证码';
             errEl.classList.remove('hidden');
             return;
         }
@@ -225,6 +247,9 @@
             errEl.textContent = err.message || '注册失败';
             errEl.classList.remove('hidden');
             setButtonLoading(btn, false, '', normal);
+            loadCaptcha();
+            const cap = form.querySelector('#reg-captcha');
+            if (cap) cap.value = '';
         }
     }
 
@@ -277,7 +302,9 @@
             '<div><b>知阅</b><span>图书借阅管理系统</span></div></div><div class="nav-scroll">';
         html += '<div class="nav-group-title">概 览</div>' + navItem('dashboard', 'dashboard', '数据看板') + navItem('screen', 'eye', '数据大屏');
         html += '<div class="nav-group-title">图 书</div>' + navItem('books', 'book', admin ? '图书管理' : '图书检索') + navItem('categories', 'tag', '图书分类') + navItem('ai', 'star', 'AI 图书助手');
-        html += '<div class="nav-group-title">借 阅</div>' + navItem('my-borrows', 'swap', '我的借阅');
+        html += '<div class="nav-group-title">借 阅</div>' + navItem('my-borrows', 'swap', '我的借阅') +
+            navItem('reserves', 'clock', '我的预约') +
+            navItem('notices', 'info', '消息中心', state.unreadCount);
         if (admin) {
             html += '<div class="nav-group-title">系统管理</div>' + navItem('borrows', 'clock', '借阅管理') + navItem('users', 'users', '用户管理') + navItem('logs', 'logs', '操作日志') + navItem('monitor', 'chart', '运行监控');
         }
@@ -361,6 +388,11 @@
             .then(function () { return meta.render(view, parsed.params); })
             .catch(function (err) {
                 if (err && err.code === 401) return;
+                if (err && err.code === 403 && String(err.message || '').indexOf('首次登录') >= 0) {
+                    toast('请先修改默认密码后再使用系统', 'warn');
+                    history.replaceState(null, '', '#/profile');
+                    return route();
+                }
                 view.innerHTML = '<div class="card card-pad"><div class="empty">' + icon('alert', 38) +
                     '<b>页面加载失败</b><span>' + esc((err && err.message) || '未知错误') + '</span>' +
                     '<div style="margin-top:16px;"><button class="btn btn-primary" id="retry-btn">' + icon('refresh', 16) + '重新加载</button></div></div></div>';
@@ -379,6 +411,14 @@
     function refreshShell() {
         renderSidebar();
         if (state.meta) renderTopbar(state.meta);
+    }
+
+    async function refreshUnread() {
+        try {
+            const res = await API.get('/notices/unread-count', null, {silentAuth: true});
+            state.unreadCount = res.data.count || 0;
+            renderSidebar();
+        } catch (e) { /* 忽略未读计数刷新失败 */ }
     }
 
     function initials(name) {
@@ -406,7 +446,9 @@
             const res = await API.get('/auth/me', null, {silentAuth: true});
             state.user = res.data;
             showApp();
+            refreshUnread();
         } catch (err) {
+            if (err && err.code === 0) toast('无法连接服务器，请确认服务已启动', 'warn');
             showAuth('login');
         }
     }
@@ -425,6 +467,7 @@
         handleUnauthorized: handleUnauthorized,
         ensureCategories: ensureCategories,
         refreshShell: refreshShell,
+        refreshUnread: refreshUnread,
         renderSidebar: renderSidebar,
         roleLabel: roleLabel,
         roleBadgeClass: roleBadgeClass,

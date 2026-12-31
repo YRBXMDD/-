@@ -14,6 +14,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 替代 web.xml：Tomcat 启动时通过 SPI 自动加载本类，创建根容器与 DispatcherServlet。
@@ -21,6 +23,7 @@ import java.util.Properties;
 public class ServletConfig extends AbstractAnnotationConfigDispatcherServletInitializer {
 
     private static final long DEFAULT_UPLOAD_MAX_SIZE = 5 * 1024 * 1024L;
+    private static final Pattern PLACEHOLDER = Pattern.compile("^\\$\\{([A-Za-z0-9_]+)(?::([^}]*))?}$");
 
     @Override
     protected Class<?>[] getRootConfigClasses() {
@@ -40,7 +43,10 @@ public class ServletConfig extends AbstractAnnotationConfigDispatcherServletInit
     @Override
     protected Filter[] getServletFilters() {
         // 顺序：安全响应头 → UTF-8 编码 → CSRF 同源校验
-        return new Filter[]{new SecurityHeadersFilter(), new CharacterEncodingFilter("UTF-8", true), new CsrfFilter()};
+        boolean csrfStrict = "true".equalsIgnoreCase(resolveConfig("app.csrf.strict", "CSRF_STRICT", "false"));
+        return new Filter[]{new SecurityHeadersFilter(),
+                new CharacterEncodingFilter("UTF-8", true),
+                new CsrfFilter(csrfStrict)};
     }
 
     @Override
@@ -49,6 +55,9 @@ public class ServletConfig extends AbstractAnnotationConfigDispatcherServletInit
         // 会话 Cookie 加 SameSite=Lax，阻断跨站表单/链接携带 JSESSIONID
         servletContext.getSessionCookieConfig().setAttribute("SameSite", "Lax");
         servletContext.getSessionCookieConfig().setHttpOnly(true);
+        if ("true".equalsIgnoreCase(resolveConfig("app.session.cookie-secure", "SESSION_COOKIE_SECURE", "false"))) {
+            servletContext.getSessionCookieConfig().setSecure(true);
+        }
     }
 
     @Override
@@ -73,18 +82,54 @@ public class ServletConfig extends AbstractAnnotationConfigDispatcherServletInit
                 // 忽略非法覆盖值，回退配置文件
             }
         }
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream("application.properties")) {
-            if (in != null) {
-                Properties properties = new Properties();
-                properties.load(new InputStreamReader(in, StandardCharsets.UTF_8));
-                String value = properties.getProperty("app.upload-max-size");
-                if (value != null && !value.isBlank()) {
-                    return Long.parseLong(value.trim());
-                }
+        try {
+            String value = loadApplicationProperties().getProperty("app.upload-max-size");
+            if (value != null && !value.isBlank()) {
+                return Long.parseLong(value.trim());
             }
         } catch (Exception ignored) {
             // 读取配置失败时使用默认值
         }
         return DEFAULT_UPLOAD_MAX_SIZE;
+    }
+
+    /**
+     * 读取布尔/字符串配置，优先级：JVM 系统属性（-Dkey=...） > 环境变量 > application.properties > 默认值。
+     * 支持 application.properties 中的 ${ENV:default} 占位符写法（如 app.csrf.strict=${CSRF_STRICT:false}），
+     * 使 application.properties 中的安全开关真正生效，而不仅仅是 JVM 参数/环境变量。
+     */
+    static String resolveConfig(String key, String envKey, String defaultValue) {
+        String value = System.getProperty(key);
+        if (value == null && envKey != null) {
+            value = System.getenv(envKey);
+        }
+        if (value == null) {
+            value = loadApplicationProperties().getProperty(key);
+        }
+        if (value == null || value.isBlank()) {
+            return defaultValue;
+        }
+        value = value.trim();
+        Matcher matcher = PLACEHOLDER.matcher(value);
+        if (matcher.matches()) {
+            String env = System.getenv(matcher.group(1));
+            if (env != null) {
+                return env.trim();
+            }
+            return matcher.group(2) == null ? defaultValue : matcher.group(2).trim();
+        }
+        return value;
+    }
+
+    private static Properties loadApplicationProperties() {
+        Properties properties = new Properties();
+        try (InputStream in = ServletConfig.class.getClassLoader().getResourceAsStream("application.properties")) {
+            if (in != null) {
+                properties.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+            // 读取失败时按默认值处理
+        }
+        return properties;
     }
 }

@@ -108,7 +108,7 @@ def main():
     speedup = (cold["avg"] / hot["avg"]) if hot["avg"] > 0 else 0
     print("缓存加速比（冷查询平均耗时 / 热点查询平均耗时）：%.2fx" % speedup)
     print("说明：数据量为 36 本图书 + 本机 MySQL/Redis/Tomcat，结果受机器负载影响存在波动，仅作趋势参考。")
-    # 退出码固定 0，便于 CI/脚本调用；失败请求数通过输出体现
+    # 全部请求成功返回 0，否则返回 1，便于 CI 捕获异常
     return 0 if all(s["ok"] == s["requests"] for s in (hot, cold, mixed)) else 1
 
 

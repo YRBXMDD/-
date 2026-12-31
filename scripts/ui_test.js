@@ -3,10 +3,13 @@ const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const BASE = 'http://127.0.0.1:8080';
+const EDGE = process.env.ZHIYUE_EDGE_PATH || [
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe'
+].find(p => fs.existsSync(p));
+const BASE = process.env.ZHIYUE_BASE_URL || 'http://127.0.0.1:8080';
 const SHOTS = process.argv[2] || 'docs/screenshots';
-const PNG_HEX = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082';
+const PNG_HEX = '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c6378b2bf1d0004b5022be58763900000000049454e44ae426082';
 
 let pass = 0, fail = 0;
 const failures = [];

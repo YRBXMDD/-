@@ -11,4 +11,5 @@ public class RegisterRequest {
     private String realName;
     private String phone;
     private String email;
+    private String captcha;
 }

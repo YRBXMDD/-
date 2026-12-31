@@ -1,0 +1,33 @@
+name: Java CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Unit tests
+        run: mvn -B test
+
+      - name: Package WAR
+        run: mvn -B package -DskipTests
+
+      - name: Verify secret.properties excluded from WAR
+        run: |
+          if unzip -l target/library.war | grep -q 'WEB-INF/classes/secret.properties$'; then
+            echo "ERROR: secret.properties must not be packaged into WAR"
+            exit 1
+          fi
+          echo "OK: secret.properties excluded"

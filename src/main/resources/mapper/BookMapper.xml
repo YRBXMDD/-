@@ -28,6 +28,13 @@
         </where>
     </sql>
 
+    <select id="findAllForExport" resultType="Book">
+        SELECT <include refid="bookCols"/>
+        FROM book b
+        LEFT JOIN book_category c ON b.category_id = c.id
+        ORDER BY b.id ASC
+    </select>
+
     <select id="findPage" resultType="Book">
         SELECT <include refid="bookCols"/>
         FROM book b

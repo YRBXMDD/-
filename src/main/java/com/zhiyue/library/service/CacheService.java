@@ -6,6 +6,7 @@ import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.slf4j.Logger;
@@ -32,6 +33,11 @@ public class CacheService {
     private static final String KEY_PREFIX = "library:";
     private static final long CIRCUIT_COOLDOWN_MS = 30_000L;
     private static final long SCAN_COUNT = 200L;
+    /** 原子自增并在首次创建时设置过期时间，避免 INCR 与 PEXPIRE 分离导致键永不过期 */
+    private static final String INCR_WITH_TTL_LUA =
+            "local v = redis.call('INCR', KEYS[1]) "
+                    + "if v == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end "
+                    + "return v";
 
     private final RedisClient redisClient;
     private final ObjectMapper objectMapper;
@@ -91,6 +97,36 @@ public class CacheService {
             }
         } catch (Exception e) {
             markFailure("删除", e);
+        }
+    }
+
+    /** 读取限流计数器；Redis 不可用时返回 -1 */
+    public long getCounter(String key) {
+        if (!available()) {
+            return -1;
+        }
+        try {
+            String val = commands().get(fullKey(key));
+            return val == null ? 0 : Long.parseLong(val);
+        } catch (Exception e) {
+            markFailure("读取计数", e);
+            return -1;
+        }
+    }
+
+    /** Redis 原子自增并设置过期时间（用于分布式限流）；Redis 不可用时返回 -1 以便降级 */
+    public long incrWithTtl(String key, long ttlMillis) {
+        if (!available()) {
+            return -1;
+        }
+        try {
+            RedisCommands<String, String> cmd = commands();
+            Long value = cmd.eval(INCR_WITH_TTL_LUA, ScriptOutputType.INTEGER,
+                    new String[]{fullKey(key)}, String.valueOf(ttlMillis));
+            return value == null ? -1 : value;
+        } catch (Exception e) {
+            markFailure("计数", e);
+            return -1;
         }
     }
 

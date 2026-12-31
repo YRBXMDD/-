@@ -56,6 +56,15 @@
         LIMIT 50
     </select>
 
+    <select id="findAllForExport" resultType="FinePayment">
+        SELECT <include refid="cols"/>, b.title AS book_title, u.real_name, u.username
+        FROM fine_payment f
+        LEFT JOIN borrow_record r ON f.borrow_record_id = r.id
+        LEFT JOIN book b ON r.book_id = b.id
+        LEFT JOIN sys_user u ON f.user_id = u.id
+        ORDER BY f.id ASC
+    </select>
+
     <select id="findPendingAlipay" resultType="FinePayment">
         SELECT <include refid="cols"/>
         FROM fine_payment f

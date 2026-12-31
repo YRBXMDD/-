@@ -35,4 +35,10 @@ public interface UserMapper {
     int deleteById(@Param("id") Long id);
 
     long countAll();
+
+    /** 统计指定角色中处于“启用”状态的账号数（用于“至少保留一名启用管理员”校验） */
+    long countEnabledByRole(@Param("role") String role);
+
+    /** 统计用户被缴费单 / 预约 / 通知等关联表引用的总数 */
+    long countReferences(@Param("id") Long id);
 }

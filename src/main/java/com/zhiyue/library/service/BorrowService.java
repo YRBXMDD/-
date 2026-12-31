@@ -4,9 +4,11 @@ import com.zhiyue.library.common.BusinessException;
 import com.zhiyue.library.common.PageResult;
 import com.zhiyue.library.common.PageUtils;
 import com.zhiyue.library.entity.Book;
+import com.zhiyue.library.entity.BookReserve;
 import com.zhiyue.library.entity.BorrowRecord;
 import com.zhiyue.library.entity.User;
 import com.zhiyue.library.mapper.BookMapper;
+import com.zhiyue.library.mapper.BookReserveMapper;
 import com.zhiyue.library.mapper.BorrowMapper;
 import com.zhiyue.library.mapper.UserMapper;
 import com.zhiyue.library.util.UserContext;
@@ -38,6 +40,8 @@ public class BorrowService {
     private final BookMapper bookMapper;
     private final UserMapper userMapper;
     private final CacheService cacheService;
+    private final BookReserveMapper reserveMapper;
+    private final NotifyService notifyService;
 
     @Value("${app.borrow.max-count:5}")
     private int maxCount;
@@ -51,11 +55,13 @@ public class BorrowService {
     private BigDecimal finePerDay;
 
     public BorrowService(BorrowMapper borrowMapper, BookMapper bookMapper, UserMapper userMapper,
-                         CacheService cacheService) {
+                         CacheService cacheService, BookReserveMapper reserveMapper, NotifyService notifyService) {
         this.borrowMapper = borrowMapper;
         this.bookMapper = bookMapper;
         this.userMapper = userMapper;
         this.cacheService = cacheService;
+        this.reserveMapper = reserveMapper;
+        this.notifyService = notifyService;
     }
 
     /**
@@ -72,7 +78,8 @@ public class BorrowService {
         if (bookId == null) {
             throw new BusinessException("请选择要借阅的图书");
         }
-        Book book = bookMapper.findById(bookId);
+        // 统一锁顺序：先锁用户行，再锁图书行；与 BookService.update 的库存快照重算串行化
+        Book book = bookMapper.findByIdForUpdate(bookId);
         if (book == null) {
             throw new BusinessException(404, "图书不存在");
         }
@@ -81,6 +88,11 @@ public class BorrowService {
         }
         if (book.getAvailableStock() == null || book.getAvailableStock() <= 0) {
             throw new BusinessException("《" + book.getTitle() + "》已全部借出，暂时无法借阅");
+        }
+        // 预约队列：存在有效预约时仅队首（最早预约且未过期）可借，防止非预约人抢借与后预约者插队
+        BookReserve headReserve = reserveMapper.findFirstActiveByBook(bookId);
+        if (headReserve != null && !headReserve.getUserId().equals(user.getId())) {
+            throw new BusinessException("《" + book.getTitle() + "》已有读者预约，请等待预约或选择其他图书");
         }
         long activeCount = borrowMapper.countActiveByUser(user.getId());
         if (activeCount >= maxCount) {
@@ -104,6 +116,9 @@ public class BorrowService {
         record.setRenewCount(0);
         record.setFine(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         borrowMapper.insert(record);
+        if (headReserve != null) {
+            reserveMapper.updateStatus(headReserve.getId(), "FULFILLED");
+        }
         evictCaches();
         return borrowMapper.findById(record.getId());
     }
@@ -138,7 +153,19 @@ public class BorrowService {
         if (updated == 0) {
             throw new BusinessException("归还失败，借阅状态已变更，请刷新后重试");
         }
-        bookMapper.increaseAvailable(record.getBookId());
+        // 锁定图书行后恢复库存，并校验影响行数，避免并发编辑库存导致库存静默丢失
+        Book book = bookMapper.findByIdForUpdate(record.getBookId());
+        if (book == null) {
+            throw new BusinessException(404, "关联图书不存在，无法恢复库存");
+        }
+        int restored = bookMapper.increaseAvailable(record.getBookId());
+        if (restored == 0) {
+            throw new BusinessException("库存恢复失败，请刷新后重试或联系管理员");
+        }
+        BookReserve nextReserve = reserveMapper.findFirstActiveByBook(record.getBookId());
+        if (nextReserve != null) {
+            notifyService.notifyReserveReady(nextReserve);
+        }
         evictCaches();
         return borrowMapper.findById(id);
     }

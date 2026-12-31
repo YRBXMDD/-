@@ -4,6 +4,7 @@ import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.annotation.RequireRole;
 import com.zhiyue.library.common.PageResult;
 import com.zhiyue.library.common.Result;
+import com.zhiyue.library.dto.BookSaveRequest;
 import com.zhiyue.library.entity.Book;
 import com.zhiyue.library.service.BookService;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -58,15 +59,15 @@ public class BookController {
     @PostMapping
     @RequireRole("ADMIN")
     @LogOperation(module = "图书管理", action = "新增图书")
-    public Result<Book> create(@RequestBody Book book) {
-        return Result.ok("图书新增成功", bookService.create(book));
+    public Result<Book> create(@RequestBody BookSaveRequest req) {
+        return Result.ok("图书新增成功", bookService.create(req));
     }
 
     @PutMapping("/{id}")
     @RequireRole("ADMIN")
     @LogOperation(module = "图书管理", action = "修改图书")
-    public Result<Book> update(@PathVariable Long id, @RequestBody Book book) {
-        return Result.ok("图书信息已更新", bookService.update(id, book));
+    public Result<Book> update(@PathVariable Long id, @RequestBody BookSaveRequest req) {
+        return Result.ok("图书信息已更新", bookService.update(id, req));
     }
 
     @DeleteMapping("/{id}")

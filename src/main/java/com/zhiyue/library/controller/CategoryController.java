@@ -3,6 +3,7 @@ package com.zhiyue.library.controller;
 import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.annotation.RequireRole;
 import com.zhiyue.library.common.Result;
+import com.zhiyue.library.dto.CategorySaveRequest;
 import com.zhiyue.library.entity.Category;
 import com.zhiyue.library.service.CategoryService;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -38,15 +39,15 @@ public class CategoryController {
     @PostMapping
     @RequireRole("ADMIN")
     @LogOperation(module = "分类管理", action = "新增分类")
-    public Result<Category> create(@RequestBody Category category) {
-        return Result.ok("分类创建成功", categoryService.create(category));
+    public Result<Category> create(@RequestBody CategorySaveRequest req) {
+        return Result.ok("分类创建成功", categoryService.create(req));
     }
 
     @PutMapping("/{id}")
     @RequireRole("ADMIN")
     @LogOperation(module = "分类管理", action = "修改分类")
-    public Result<Category> update(@PathVariable Long id, @RequestBody Category category) {
-        return Result.ok("分类已更新", categoryService.update(id, category));
+    public Result<Category> update(@PathVariable Long id, @RequestBody CategorySaveRequest req) {
+        return Result.ok("分类已更新", categoryService.update(id, req));
     }
 
     @DeleteMapping("/{id}")

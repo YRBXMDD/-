@@ -193,7 +193,9 @@
 
     function resolveAsset(url) {
         if (!url) return '';
-        if (/^(https?:|data:|blob:)/.test(url)) return url;
+        // 仅允许站内路径与内联图片 data URI，拒绝外链与 javascript: 等协议
+        if (/^data:image\//i.test(url)) return url;
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) return '';
         return APP_BASE.replace(/\/$/, '') + (url.charAt(0) === '/' ? url : '/' + url);
     }
 

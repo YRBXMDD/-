@@ -1,5 +1,6 @@
 package com.zhiyue.library.controller;
 
+import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.annotation.RequireRole;
 import com.zhiyue.library.common.Result;
 import com.zhiyue.library.service.MonitorService;
@@ -24,6 +25,7 @@ public class MonitorController {
 
     @GetMapping("/overview")
     @RequireRole("ADMIN")
+    @LogOperation(module = "运行监控", action = "查询运行监控")
     public Result<Map<String, Object>> overview() {
         return Result.ok(monitorService.overview());
     }

@@ -9,9 +9,12 @@ import com.zhiyue.library.mapper.FinePaymentMapper;
 import com.zhiyue.library.util.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -35,16 +38,21 @@ public class FinePaymentService {
     private final FinePaymentMapper finePaymentMapper;
     private final BorrowMapper borrowMapper;
     private final AlipaySandboxClient alipaySandboxClient;
+    private final TransactionTemplate txTemplate;
+
+    /** 模拟收银台仅用于本地演示；配置支付宝沙箱后自动禁用，生产必须设为 false */
+    @Value("${app.fines.mock-enabled:false}")
+    private boolean mockEnabled;
 
     public FinePaymentService(FinePaymentMapper finePaymentMapper, BorrowMapper borrowMapper,
-                              AlipaySandboxClient alipaySandboxClient) {
+                              AlipaySandboxClient alipaySandboxClient, PlatformTransactionManager txManager) {
         this.finePaymentMapper = finePaymentMapper;
         this.borrowMapper = borrowMapper;
         this.alipaySandboxClient = alipaySandboxClient;
+        this.txTemplate = new TransactionTemplate(txManager);
     }
 
     /** 为本人某条已归还且有罚金的借阅记录创建（或复用）待支付缴费单 */
-    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> create(Long recordId, String baseUrl) {
         User user = requireLogin();
         BorrowRecord record = borrowMapper.findById(recordId);
@@ -67,27 +75,41 @@ public class FinePaymentService {
 
         FinePayment existing = finePaymentMapper.findLatestByRecord(recordId);
         if (existing != null && "UNPAID".equals(existing.getStatus()) && CHANNEL_ALIPAY.equals(existing.getChannel())) {
-            // 支付可能已完成但浏览器未回跳（关页、弱网、跨标签页等），下单前先向支付宝主动对账
+            // 支付可能已完成但浏览器未回跳；主动查单必须在事务外执行，避免长时间占用数据库连接
             trySyncPaid(existing);
             existing = finePaymentMapper.findLatestByRecord(recordId);
             if (existing != null && "PAID".equals(existing.getStatus())) {
                 throw new BusinessException("该笔罚金已结清，请刷新页面查看");
             }
         }
-        FinePayment order;
-        if (existing != null && "UNPAID".equals(existing.getStatus())) {
-            order = existing;
-        } else {
-            order = new FinePayment();
-            order.setBorrowRecordId(recordId);
-            order.setUserId(user.getId());
-            order.setOutTradeNo("FP" + recordId + System.currentTimeMillis()
+
+        // 短事务内锁定借阅记录行，串行化同一记录的并发下单，避免生成多笔待支付单
+        FinePayment order = txTemplate.execute(status -> {
+            if (borrowMapper.findByIdForUpdate(recordId) == null) {
+                throw new BusinessException(404, "借阅记录不存在");
+            }
+            if (finePaymentMapper.findPaidByRecord(recordId) != null) {
+                throw new BusinessException("该笔罚金已结清，无需重复缴纳");
+            }
+            FinePayment latest = finePaymentMapper.findLatestByRecord(recordId);
+            if (latest != null && "UNPAID".equals(latest.getStatus())) {
+                if (CHANNEL_MOCK.equals(latest.getChannel()) && !mockAllowance()) {
+                    throw new BusinessException("模拟收银台已禁用，请联系管理员配置在线支付");
+                }
+                return latest;
+            }
+            String channel = resolveChannel();
+            FinePayment created = new FinePayment();
+            created.setBorrowRecordId(recordId);
+            created.setUserId(user.getId());
+            created.setOutTradeNo("FP" + recordId + System.currentTimeMillis()
                     + String.format("%03d", ThreadLocalRandom.current().nextInt(1000)));
-            order.setAmount(fine.setScale(2, RoundingMode.HALF_UP));
-            order.setChannel(alipaySandboxClient.isConfigured() ? CHANNEL_ALIPAY : CHANNEL_MOCK);
-            order.setStatus("UNPAID");
-            finePaymentMapper.insert(order);
-        }
+            created.setAmount(fine.setScale(2, RoundingMode.HALF_UP));
+            created.setChannel(channel);
+            created.setStatus("UNPAID");
+            finePaymentMapper.insert(created);
+            return created;
+        });
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("outTradeNo", order.getOutTradeNo());
@@ -110,6 +132,9 @@ public class FinePaymentService {
     /** 本地模拟收银台确认支付（仅 MOCK 渠道订单可用；同一订单重复确认保持幂等） */
     @Transactional(rollbackFor = Exception.class)
     public FinePayment mockConfirm(String outTradeNo) {
+        if (!mockAllowance()) {
+            throw new BusinessException(403, "模拟收银台已禁用，请使用在线支付完成缴费");
+        }
         User user = requireLogin();
         FinePayment order = requireOrder(outTradeNo);
         if (!order.getUserId().equals(user.getId())) {
@@ -125,8 +150,7 @@ public class FinePaymentService {
         return finePaymentMapper.findByOutTradeNo(outTradeNo);
     }
 
-    /** 支付宝同步回跳处理：验签（已配置支付宝公钥时）→ 主动查单 → 金额与状态校验 → 置为已支付 */
-    @Transactional(rollbackFor = Exception.class)
+    /** 支付宝同步回跳处理：强制验签 → 主动查单 → 金额与状态校验 → 置为已支付 */
     public String confirmAlipayReturn(Map<String, String> params) {
         FinePayment order = requireOrder(params == null ? null : params.get("out_trade_no"));
         if ("PAID".equals(order.getStatus())) {
@@ -135,24 +159,26 @@ public class FinePaymentService {
         if (!CHANNEL_ALIPAY.equals(order.getChannel())) {
             throw new BusinessException("该缴费单不是支付宝沙箱订单");
         }
-        if (alipaySandboxClient.canVerifySign() && !alipaySandboxClient.verifyReturnParams(params)) {
-            throw new BusinessException("支付回跳签名校验失败");
-        } else if (!alipaySandboxClient.canVerifySign()) {
-            log.warn("未配置支付宝公钥，跳过回跳验签，仅以主动查单结果为准：{}", order.getOutTradeNo());
+        if (!alipaySandboxClient.canVerifySign()
+                || !alipaySandboxClient.verifyReturnParams(params, order.getAmount())) {
+            throw new BusinessException("支付回跳签名或金额校验失败");
         }
         settleByQuery(order);
         return order.getOutTradeNo();
     }
 
-    /** 支付宝异步通知处理（可选，需要公网可达的 notify_url）：以主动查单结果为准 */
-    @Transactional(rollbackFor = Exception.class)
+    /** 支付宝异步通知处理（可选，需要公网可达的 notify_url）：强制验签 + 主动查单 */
     public String handleAlipayNotify(Map<String, String> params) {
         FinePayment order = requireOrder(params == null ? null : params.get("out_trade_no"));
         if ("PAID".equals(order.getStatus())) {
             return order.getOutTradeNo();
         }
-        if (alipaySandboxClient.canVerifySign() && !alipaySandboxClient.verifyReturnParams(params)) {
-            throw new BusinessException("异步通知验签失败");
+        if (!CHANNEL_ALIPAY.equals(order.getChannel())) {
+            throw new BusinessException("该缴费单不是支付宝沙箱订单");
+        }
+        if (!alipaySandboxClient.canVerifySign()
+                || !alipaySandboxClient.verifyReturnParams(params, order.getAmount())) {
+            throw new BusinessException("异步通知验签或金额校验失败");
         }
         settleByQuery(order);
         return order.getOutTradeNo();
@@ -167,9 +193,15 @@ public class FinePaymentService {
         LocalDateTime since = LocalDateTime.now().minusHours(24);
         List<FinePayment> list = finePaymentMapper.findByUser(userId);
         boolean changed = false;
+        int checked = 0;
         for (FinePayment p : list) {
+            // 单次请求最多查 3 笔，避免外部接口超时叠加拖慢页面
+            if (checked >= 3) {
+                break;
+            }
             if (p.getStatus() != null && "UNPAID".equals(p.getStatus()) && CHANNEL_ALIPAY.equals(p.getChannel())
                     && p.getCreatedAt() != null && p.getCreatedAt().isAfter(since)) {
+                checked++;
                 if (trySyncPaid(p)) {
                     changed = true;
                 }
@@ -211,6 +243,11 @@ public class FinePaymentService {
             if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
                 return false;
             }
+            if (!order.getOutTradeNo().equals(String.valueOf(query.get("outTradeNo")))) {
+                log.warn("对账订单号不匹配，忽略自动确认：expected={} actual={}",
+                        order.getOutTradeNo(), query.get("outTradeNo"));
+                return false;
+            }
             BigDecimal paid = new BigDecimal(String.valueOf(query.get("totalAmount")));
             if (paid.compareTo(order.getAmount()) != 0) {
                 log.warn("对账金额不一致，忽略自动确认：outTradeNo={} orderAmount={} paid={}",
@@ -243,6 +280,9 @@ public class FinePaymentService {
         if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
             throw new BusinessException("订单尚未支付成功，请完成支付后再试");
         }
+        if (!order.getOutTradeNo().equals(String.valueOf(query.get("outTradeNo")))) {
+            throw new BusinessException("支付查询结果与订单号不匹配");
+        }
         try {
             BigDecimal paid = new BigDecimal(String.valueOf(query.get("totalAmount")));
             if (paid.compareTo(order.getAmount()) != 0) {
@@ -266,6 +306,21 @@ public class FinePaymentService {
             throw new BusinessException(404, "缴费单不存在");
         }
         return order;
+    }
+
+    /** 仅本地演示且未配置支付宝沙箱时允许模拟收银台 */
+    private boolean mockAllowance() {
+        return mockEnabled && !alipaySandboxClient.isConfigured();
+    }
+
+    private String resolveChannel() {
+        if (alipaySandboxClient.isConfigured()) {
+            return CHANNEL_ALIPAY;
+        }
+        if (mockEnabled) {
+            return CHANNEL_MOCK;
+        }
+        throw new BusinessException("在线支付尚未配置，暂不支持罚金缴纳");
     }
 
     private User requireLogin() {

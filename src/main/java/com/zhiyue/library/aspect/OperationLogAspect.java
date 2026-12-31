@@ -1,6 +1,8 @@
 package com.zhiyue.library.aspect;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.common.Result;
 import com.zhiyue.library.dto.LoginRequest;
@@ -19,6 +21,7 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -29,7 +32,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
+import java.util.Set;
 
 /**
  * 系统监控切面：拦截所有标注 @LogOperation 的 Controller 方法，
@@ -40,12 +43,17 @@ import java.util.regex.Pattern;
 public class OperationLogAspect {
 
     private static final Logger log = LoggerFactory.getLogger(OperationLogAspect.class);
-    private static final Pattern PASSWORD_FIELD = Pattern.compile(
-            "(\"(?:password|oldPassword|newPassword|confirmPassword|confirmPwd|phone|email)\"\\s*:\\s*)\"[^\"]*\"");
+    /** 日志参数中需要脱敏的字段名（按 JSON 字段做值替换，不再对序列化后的文本做正则替换） */
+    private static final Set<String> SENSITIVE_FIELDS = Set.of(
+            "password", "oldPassword", "newPassword", "confirmPassword", "confirmPwd", "phone", "email", "captcha");
     private static final int MAX_PARAM_LENGTH = 1000;
 
     private final LogService logService;
     private final ObjectMapper objectMapper;
+
+    /** 成功的 GET 请求采样率（1.0=全量记录，0.1=只记录 10%），失败请求始终记录 */
+    @Value("${app.log.sample-get-rate:1.0}")
+    private double getSampleRate = 1.0;
 
     public OperationLogAspect(LogService logService, ObjectMapper objectMapper) {
         this.logService = logService;
@@ -76,7 +84,7 @@ public class OperationLogAspect {
                            Throwable error, long durationMs) {
         HttpServletRequest request = currentRequest();
         if (request != null && "GET".equalsIgnoreCase(request.getMethod())
-                && request.getRequestURI().startsWith("/api/logs")) {
+                && WebUtils.pathWithinApp(request).startsWith("/api/logs")) {
             // 查询日志本身不再产生日志，避免列表被查询动作刷屏
             return;
         }
@@ -122,6 +130,11 @@ public class OperationLogAspect {
             success = false;
             errorMsg = r.getMessage();
         }
+        // GET 成功请求可按比例采样，降低高频查询的日志写入量；失败请求始终留痕
+        if (success && request != null && "GET".equalsIgnoreCase(request.getMethod())
+                && getSampleRate < 1.0 && Math.random() >= getSampleRate) {
+            return;
+        }
         sysLog.setSuccess(success ? 1 : 0);
         sysLog.setErrorMsg(truncate(errorMsg, 500));
         sysLog.setParams(serializeArgs(args));
@@ -129,7 +142,8 @@ public class OperationLogAspect {
         logService.record(sysLog);
     }
 
-    private String serializeArgs(Object[] args) {
+    /** 包级可见，便于单元测试直接验证脱敏结果 */
+    String serializeArgs(Object[] args) {
         List<Object> items = new ArrayList<>();
         for (Object arg : args) {
             if (arg == null) {
@@ -147,11 +161,37 @@ public class OperationLogAspect {
             }
         }
         try {
-            String json = objectMapper.writeValueAsString(items);
-            json = PASSWORD_FIELD.matcher(json).replaceAll("$1\"******\"");
-            return truncate(json, MAX_PARAM_LENGTH);
+            JsonNode tree = objectMapper.valueToTree(items);
+            maskSensitiveFields(tree);
+            return truncate(objectMapper.writeValueAsString(tree), MAX_PARAM_LENGTH);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** 字段级脱敏：按字段名把值替换为 ******，密码含引号/转义字符时也不会残留片段 */
+    private void maskSensitiveFields(JsonNode node) {
+        if (node == null) {
+            return;
+        }
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            List<String> names = new ArrayList<>();
+            object.fieldNames().forEachRemaining(names::add);
+            for (String name : names) {
+                JsonNode value = object.get(name);
+                if (SENSITIVE_FIELDS.contains(name)) {
+                    if (value != null && !value.isNull() && value.isValueNode()) {
+                        object.put(name, "******");
+                    }
+                } else {
+                    maskSensitiveFields(value);
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                maskSensitiveFields(child);
+            }
         }
     }
 

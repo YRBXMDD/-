@@ -2,6 +2,7 @@ package com.zhiyue.library.controller;
 
 import com.zhiyue.library.annotation.LogOperation;
 import com.zhiyue.library.annotation.RequireRole;
+import com.zhiyue.library.common.BusinessException;
 import com.zhiyue.library.common.PageResult;
 import com.zhiyue.library.common.Result;
 import com.zhiyue.library.dto.UserSaveRequest;
@@ -65,6 +66,9 @@ public class UserController {
     @PutMapping("/{id}/password")
     @LogOperation(module = "用户管理", action = "重置用户密码")
     public Result<Void> resetPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        if (body == null) {
+            throw new BusinessException("请求内容不能为空");
+        }
         userService.resetPassword(id, body.get("password"));
         return Result.ok("密码已重置", null);
     }

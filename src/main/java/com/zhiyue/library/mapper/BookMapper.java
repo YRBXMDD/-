@@ -8,6 +8,8 @@ import java.util.Map;
 
 public interface BookMapper {
 
+    List<Book> findAllForExport();
+
     List<Book> findPage(@Param("keyword") String keyword,
                         @Param("categoryId") Long categoryId,
                         @Param("status") String status,

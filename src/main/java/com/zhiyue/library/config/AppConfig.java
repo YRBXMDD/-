@@ -51,7 +51,12 @@ import java.time.format.DateTimeFormatter;
 @EnableAspectJAutoProxy(proxyTargetClass = true)
 @EnableScheduling
 @EnableAsync
-@PropertySource(value = {"classpath:application.properties", "classpath:secret.properties"}, ignoreResourceNotFound = true)
+@PropertySource(value = {
+        "classpath:application.properties",
+        "classpath:secret.properties",
+        // 外部密钥文件（位于 Tomcat conf 目录，不随 WAR 分发）
+        "file:${catalina.base:./}/conf/secret.properties"
+}, ignoreResourceNotFound = true)
 public class AppConfig implements InitializingBean {
 
     public static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");

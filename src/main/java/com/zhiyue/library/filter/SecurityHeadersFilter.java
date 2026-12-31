@@ -5,6 +5,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
@@ -34,6 +35,14 @@ public class SecurityHeadersFilter implements Filter {
     public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain)
             throws IOException, ServletException {
         if (res instanceof HttpServletResponse response) {
+            // 页面与前端脚本禁用强缓存，避免部署后旧脚本与新脚本混用
+            if (req instanceof HttpServletRequest request) {
+                String path = request.getRequestURI();
+                if (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".html")
+                        || path.endsWith("/")) {
+                    response.setHeader("Cache-Control", "no-cache");
+                }
+            }
             response.setHeader("Content-Security-Policy", CSP);
             response.setHeader("X-Content-Type-Options", "nosniff");
             response.setHeader("X-Frame-Options", "DENY");

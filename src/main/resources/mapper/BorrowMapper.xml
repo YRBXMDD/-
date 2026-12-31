@@ -38,6 +38,26 @@
         WHERE r.id = #{id}
     </select>
 
+    <!-- 仅锁 borrow_record 单行，避免联表锁定 sys_user / book -->
+    <select id="findByIdForUpdate" resultType="BorrowRecord">
+        SELECT id, user_id, book_id, borrow_date, due_date, return_date, status,
+               renew_count, fine, remark, created_at, updated_at
+        FROM borrow_record WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="findDueSoon" resultType="BorrowRecord">
+        SELECT <include refid="recordCols"/>
+        <include refid="pageFrom"/>
+        WHERE r.status = 'BORROWED' AND r.due_date &gt;= #{today} AND r.due_date &lt;= #{due}
+        ORDER BY r.due_date ASC
+    </select>
+
+    <select id="findAllForExport" resultType="BorrowRecord">
+        SELECT <include refid="recordCols"/>
+        <include refid="pageFrom"/>
+        ORDER BY r.id ASC
+    </select>
+
     <select id="findPage" resultType="BorrowRecord">
         SELECT <include refid="recordCols"/>
         <include refid="pageFrom"/>
